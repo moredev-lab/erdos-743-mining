@@ -4,6 +4,7 @@
 **Problem Number:** `#743` (Gyárfás's Tree Packing Conjecture)  
 **Claim Type:** `PARTIAL`  
 **Title:** All-$n$ Tree Packing for Diameter-$\le 4$ Trees with at Most Two Support Vertices (Arbitrary Zero-Middle Triple Stars with Zero Star Padding)  
+**Repository:** `https://github.com/moredev-lab/erdos-743-mining`  
 **Date:** 30 December 2026  
 
 ---
@@ -28,9 +29,10 @@ $$\psi_m(v) := \tilde{\delta}_m(v) + t_m(v) + \rho_m(v), \qquad S_m := \sum_{v=1
 where $\tilde{\delta}_m(v) = \sum_{d_{T_j}(v) \ge 3} d_{T_j}(v)$, $t_m(v) = |\{j : d_{T_j}(v) = 2\}|$, and $\rho_m(v) = \mathbf{1}_{v \in P_m,\, d_{T_{\pi_m(v)}}(v) = 2}$. Swapping unreserved degree-$2$ center vertices of earlier $S(p, 0, r)$ trees as size-$2$ bundles caps the per-step potential growth at $\Delta S_k \le k$ (Lemma 5), giving $S_m \le \frac{m^2 + m - 8}{2}$ (and $\frac{m^2 + m - 10}{2}$ when $|P_m| = m - 1$). Every zero-leaf vertex satisfies $\psi_{k-1}(v) \ge \frac{k - 2}{2}$ (Lemma 4) with $|Z_{k-1}| \le 2$, so strict pigeonhole on $Q = P_{k-1} \setminus Z_{k-1}$ eliminates all parity deadlocks and guarantees an exact $1$-and-$2$ subset-sum representation (Lemma 2) at every step $k \ge 5$.
 
 ### Files & One-Command Independent Verification
-- **Self-contained proof paper:** `submission/PAPER.md` (includes full proof, literature comparison, worked trace through $n = 7$ showcasing a degree-$2$ center-recovery swap at $S(2, 0, 2)$, and sharpness/obstruction remarks).
-- **Standalone zero-dependency Python 3 verifier:** `submission/verify_theorem1.py` (standard library only; implements Section 5 verbatim, verifies every invariant (I1)–(I6) and exact $K_n$ decomposition + tree isomorphism from scratch, and passes negative-control mutation tests).
-- **Cross-check against golden checker locked to `data/743.lean`:** `verify/independent_checker.py`.
+- **Public repository:** https://github.com/moredev-lab/erdos-743-mining
+- **Self-contained proof paper:** [`submission/PAPER.md`](https://github.com/moredev-lab/erdos-743-mining/blob/main/submission/PAPER.md) (includes full proof, literature comparison, worked trace through $n = 7$ showcasing a degree-$2$ center-recovery swap at $S(2, 0, 2)$, and sharpness/obstruction remarks).
+- **Standalone zero-dependency Python 3 verifier:** [`submission/verify_theorem1.py`](https://github.com/moredev-lab/erdos-743-mining/blob/main/submission/verify_theorem1.py) (standard library only; implements Section 5 verbatim, verifies every invariant (I1)–(I6) and exact $K_n$ decomposition + tree isomorphism from scratch, and passes negative-control mutation tests).
+- **Cross-check against golden checker locked to `data/743.lean`:** [`verify/independent_checker.py`](https://github.com/moredev-lab/erdos-743-mining/blob/main/verify/independent_checker.py).
 
 Reproduction commands (Python 3.10+, zero external dependencies):
 ```bash

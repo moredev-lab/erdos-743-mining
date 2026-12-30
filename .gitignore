@@ -1,0 +1,16 @@
+# Compiled C++ binaries
+code/class_breakdown
+code/fishburn_1step
+code/fishburn_2step
+code/inspect_k10_2step
+code/print_2step_triple
+code/test_2spiders_fishburn
+code/test_all_triplestars_2step
+code/test_triple_stars_H
+
+# Large regenerable outputs & caches
+__pycache__/
+*.pyc
+*.o
+*.out
+.DS_Store

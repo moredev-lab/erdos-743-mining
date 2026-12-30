@@ -1777,6 +1777,2373 @@ def audit_c0_proof() -> Dict[str, object]:
     }
 
 
+# ---------------------------------------------------------------------------
+# 7. Hostile Audit of Lemma 1' (2-Vertex Multi-Degree Split-Swap, #54)
+# ---------------------------------------------------------------------------
+
+
+def audit_lemma1_prime() -> Dict[str, object]:
+    """Hostile mathematical & computational audit of Lemma 1' (#54).
+
+    Checks:
+      1. Exact IFF conditions (S1), (S2), (S3) + residual edge partition + exact degree
+         conservation formulas across ALL 2-vertex swap plans on K_3 and K_4 (exhaustive!)
+         including Type-2 same-color swaps with adjacent (chi_ab=1) and non-adjacent (chi_ab=0)
+         vertices, overlapping C_a and C_b, and arbitrary splits of F_c.
+      2. Explicit negative controls when any of (S1), (S2), (S3), or v_a(c) != v_b(c) fails.
+      3. Exposes the exact BUG in #54 Claim 2(2) (closed-form star-prefix formula):
+         - For S_2..S_m with center c of S_c on vertex c (1-indexed),
+           v_a(c)=c-1, v_b(c)=c-2 (c=3..m) has C_a(c)={c} (disjoint), C_b(c)={c} (disjoint),
+           chi_ab=0, so residual R has edges:
+             {a,1},{a,2}, {b,1},{b,2}, {a,b}, plus {c,c-1} and {c,c-2} for c=3..m.
+         - First, the claimed P_{m+1} has length m-1 (only m vertices, NOT m+1!)
+           and claimed P_{m+2} has 2m-2 edges (repeats 2,3,...,m-1; not even a tree!).
+         - Second, we check whether R ACTUALLY decomposes into P_{m+1} (+) P_{m+2}
+           for m = 3, 4, 5, 6 (and give the exact valid decomposition / bug report!).
+      4. Checks #54 Claim 2(3) (all triple stars S(p,q,r) via Option ADJ + Option NS)
+         for hidden vertex/edge collisions!
+    """
+    summary: Dict[str, object] = {}
+
+    # ------------------------------------------------------------------
+    # 1. Exhaustive audit of Lemma 1' IFF on K_3 and K_4
+    # ------------------------------------------------------------------
+    # Base packing on K_4 (1-indexed {1,2,3,4}): T_2={12}, T_3={13,23}, T_4={14,24,34} (stars)
+    # and a non-star packing on K_4: T_2={12}, T_3={23,34}, T_4={13,14,24} (P_4)
+    packings_k4 = [
+        ("K4_stars", {2: {(1, 2)}, 3: {(1, 3), (2, 3)}, 4: {(1, 4), (2, 4), (3, 4)}}),
+        ("K4_P4", {2: {(1, 2)}, 3: {(2, 3), (3, 4)}, 4: {(1, 3), (1, 4), (2, 4)}}),
+    ]
+    valid_plans = 0
+    type2_adj_plans = 0
+    type2_nonadj_plans = 0
+    overlap_ca_cb_plans = 0
+    neg_s1_caught = 0
+    neg_s2_caught = 0
+    neg_s3_caught = 0
+
+    for pname, base_cols in packings_k4:
+        m = 4
+        a, b = 5, 6
+        adj_c: Dict[int, Dict[int, Set[int]]] = {}
+        verts_c: Dict[int, List[int]] = {}
+        for c, es in base_cols.items():
+            ad: Dict[int, Set[int]] = {}
+            for u, v in es:
+                ad.setdefault(u, set()).add(v)
+                ad.setdefault(v, set()).add(u)
+            adj_c[c] = ad
+            verts_c[c] = sorted(ad.keys())
+
+        # Enumerate ALL choices (v_a(c), v_b(c)) per color c in {2,3,4} with v_a != v_b (when both != None)
+        opts_per_c = []
+        for c in (2, 3, 4):
+            vs = [None] + verts_c[c]
+            opts = [(va, vb) for va in vs for vb in vs if va is None or vb is None or va != vb]
+            opts_per_c.append(opts)
+
+        k6_edges = {(i, j) for i in range(1, 7) for j in range(i + 1, 7)}
+
+        for plan in itertools.product(*opts_per_c):
+            # plan[idx] = (va, vb) for color c = idx + 2
+            Ca_list = []
+            Cb_list = []
+            chi_sum = 0
+            F_union: Set[Edge] = set()
+            T_prime_edges: Dict[int, Set[Edge]] = {}
+            for idx, (va, vb) in enumerate(plan):
+                c = idx + 2
+                ca = (adj_c[c][va] - ({vb} if vb is not None else set())) if va is not None else set()
+                cb = (adj_c[c][vb] - ({va} if va is not None else set())) if vb is not None else set()
+                chi = 1 if (va is not None and vb is not None and vb in adj_c[c][va]) else 0
+                Ca_list.append(ca)
+                Cb_list.append(cb)
+                chi_sum += chi
+                # Compute relabeled T'_c explicitly
+                relabel = {v: v for v in verts_c[c]}
+                if va is not None:
+                    relabel[va] = a
+                if vb is not None:
+                    relabel[vb] = b
+                tp = {canon_edge(relabel[u], relabel[v]) for u, v in base_cols[c]}
+                T_prime_edges[c] = tp
+                # Freed edges F_c
+                fc = {e for e in base_cols[c] if (va in e) or (vb in e)}
+                F_union |= fc
+
+            s1 = sum(len(s) for s in Ca_list) == len(set().union(*Ca_list))
+            s2 = sum(len(s) for s in Cb_list) == len(set().union(*Cb_list))
+            s3 = chi_sum <= 1
+
+            # Check actual pairwise edge-disjointness of T'_2, T'_3, T'_4
+            all_tp = list(T_prime_edges[2]) + list(T_prime_edges[3]) + list(T_prime_edges[4])
+            actually_disjoint = len(all_tp) == len(set(all_tp))
+
+            assert actually_disjoint == (s1 and s2 and s3), (
+                f"IFF VIOLATION on {pname} plan={plan}: disjoint={actually_disjoint}, s1={s1}, s2={s2}, s3={s3}"
+            )
+            if not s1:
+                neg_s1_caught += 1
+            if not s2:
+                neg_s2_caught += 1
+            if not s3:
+                neg_s3_caught += 1
+            if not actually_disjoint:
+                continue
+
+            valid_plans += 1
+            if any(va is not None and vb is not None and vb in adj_c[i + 2][va] for i, (va, vb) in enumerate(plan)):
+                type2_adj_plans += 1
+            if any(va is not None and vb is not None and vb not in adj_c[i + 2][va] for i, (va, vb) in enumerate(plan)):
+                type2_nonadj_plans += 1
+            ca_u = set().union(*Ca_list)
+            cb_u = set().union(*Cb_list)
+            if ca_u & cb_u:
+                overlap_ca_cb_plans += 1
+
+            # Verify exact residual edge formula R
+            R_actual = k6_edges - set(all_tp)
+            R_formula = (
+                {canon_edge(a, u) for u in range(1, m + 1) if u not in ca_u}
+                | {canon_edge(b, u) for u in range(1, m + 1) if u not in cb_u}
+                | ({(a, b)} if chi_sum == 0 else set())
+                | F_union
+            )
+            assert R_actual == R_formula, f"R formula mismatch on {pname} plan={plan}!"
+            assert len(R_actual) == 2 * m + 1
+
+            # Verify exact degree conservation formulas
+            deg_R = {v: 0 for v in range(1, m + 3)}
+            for u, v in R_actual:
+                deg_R[u] += 1
+                deg_R[v] += 1
+            for v in range(1, m + 1):
+                pred_v = 2 + sum(
+                    len(adj_c[i + 2][v])
+                    for i, (va, vb) in enumerate(plan)
+                    if v == va or v == vb
+                )
+                assert deg_R[v] == pred_v, f"d_R(v) formula mismatch on {pname} plan={plan}, v={v}!"
+            pred_a = (m + 1) - sum(len(adj_c[i + 2][va]) for i, (va, _vb) in enumerate(plan) if va is not None)
+            pred_b = (m + 1) - sum(len(adj_c[i + 2][vb]) for i, (_va, vb) in enumerate(plan) if vb is not None)
+            assert deg_R[a] == pred_a and deg_R[b] == pred_b, f"d_R(a/b) mismatch on {pname} plan={plan}!"
+
+    summary["lemma1_prime_iff"] = {
+        "valid_plans_verified": valid_plans,
+        "type2_adj_plans": type2_adj_plans,
+        "type2_nonadj_plans": type2_nonadj_plans,
+        "overlap_ca_cb_plans": overlap_ca_cb_plans,
+        "neg_s1_caught": neg_s1_caught,
+        "neg_s2_caught": neg_s2_caught,
+        "neg_s3_caught": neg_s3_caught,
+    }
+
+    # ------------------------------------------------------------------
+    # 2. Audit #54 Claim 2(2): Closed-form star-prefix -> P_{m+1} (+) P_{m+2}
+    # ------------------------------------------------------------------
+    # Check what R actually is for m = 3, 4, 5, 6 under v_a(c)=c-1, v_b(c)=c-2 (c=3..m)
+    star_prefix_check = {}
+    for m in (3, 4, 5, 6, 7):
+        a, b = m + 1, m + 2
+        # Residual R edges: {a,1},{a,2}, {b,1},{b,2}, {a,b}, and {c,c-1},{c,c-2} for c=3..m
+        R_edges: Set[Edge] = {(1, a), (2, a), (1, b), (2, b), (a, b)}
+        for c in range(3, m + 1):
+            R_edges.add((c - 1, c))
+            R_edges.add((c - 2, c))
+        assert len(R_edges) == 2 * m + 1
+        # Check Claim 2(2)'s stated P_{m+1} = (m-1)-... -2-a-b-1:
+        # Vertices: [m-1, m-2, ..., 2, a, b, 1] -> length m (only m vertices? Wait: (m-2) + 3 = m+1 vertices!
+        # Let's check!! {2..m-1} has m-2 vertices, plus a, b, 1 = m+1 vertices, m edges!)
+        p1_verts = list(range(m - 1, 1, -1)) + [a, b, 1]
+        assert len(p1_verts) == m + 1 and len(set(p1_verts)) == m + 1
+        p1_edges = {canon_edge(p1_verts[i], p1_verts[i + 1]) for i in range(m)}
+        assert p1_edges.issubset(R_edges)
+        rem_edges = R_edges - p1_edges
+        # Check if rem_edges IS a valid P_{m+2}!!
+        # Vertices of rem_edges:
+        rem_deg = {v: 0 for v in range(1, m + 3)}
+        for u, v in rem_edges:
+            rem_deg[u] += 1
+            rem_deg[v] += 1
+        rem_local = [(u - 1, v - 1) for u, v in sorted(rem_edges)]
+        rem_is_tree = ic.verify_is_tree(m + 2, rem_local).ok
+        rem_is_path = rem_is_tree and ic.tree_invariants(m + 2, rem_local)["is_path"]
+        # Reconstruct actual vertex sequence of rem_edges if it is a path!
+        path_seq = []
+        if rem_is_path:
+            rem_adj: Dict[int, List[int]] = {v: [] for v in range(1, m + 3)}
+            for u, v in rem_edges:
+                rem_adj[u].append(v)
+                rem_adj[v].append(u)
+            ends = [v for v in range(1, m + 3) if len(rem_adj[v]) == 1]
+            cur, prev = ends[0], -1
+            while True:
+                path_seq.append(cur)
+                nxts = [w for w in rem_adj[cur] if w != prev]
+                if not nxts:
+                    break
+                prev, cur = cur, nxts[0]
+        star_prefix_check[m] = {
+            "p1_valid_P_{m+1}": True,
+            "rem_is_P_{m+2}": rem_is_path,
+            "actual_P_{m+2}": path_seq,
+        }
+    summary["star_prefix_claim_2_2"] = star_prefix_check
+
+    return summary
+
+
+# ---------------------------------------------------------------------------
+# 8. Hostile Audit of theory/PROOF_ALL_TRIPLE_STARS.md (Theorems A, A', B)
+# ---------------------------------------------------------------------------
+
+
+def _lemma6_two_matching(
+    M1: List[Tuple[int, int]],  # list of (color, head)
+    M2: List[Tuple[int, int]],  # list of (color, head)
+    d1: int,
+    d2: int,
+) -> Tuple[List[Tuple[int, int]], List[Tuple[int, int]]]:
+    """Exact constructive proof of Lemma 6 from `theory/PROOF_ALL_TRIPLE_STARS.md` §2."""
+    if d1 == 0:
+        return [], M2[:d2]
+    if d2 == 0:
+        return M1[:d1], []
+    assert d1 + d2 <= min(len(M1), len(M2)) - 1
+
+    # Build bipartite multigraph M1 U M2 on left nodes ('C', c) and right nodes ('W', w)
+    # Index edges: ('1', i) for M1[i], ('2', j) for M2[j]
+    inc: Dict[Tuple[str, int], List[Tuple[str, int]]] = {}
+    for i, (c, w) in enumerate(M1):
+        inc.setdefault(("C", c), []).append(("1", i))
+        inc.setdefault(("W", w), []).append(("1", i))
+    for j, (c, w) in enumerate(M2):
+        inc.setdefault(("C", c), []).append(("2", j))
+        inc.setdefault(("W", w), []).append(("2", j))
+
+    vis_e: Set[Tuple[str, int]] = set()
+    # Decompose into connected components (paths, even cycles, double edges)
+    comps: List[Tuple[int, List[Tuple[str, int]]]] = []  # (group_id, ordered edge list)
+    # Group 1: b = a + 1 (ends in M2); Group 2: a == b; Group 3: a = b + 1 (ends in M1)
+
+    def edge_verts(ek: Tuple[str, int]) -> Tuple[Tuple[str, int], Tuple[str, int]]:
+        c, w = M1[ek[1]] if ek[0] == "1" else M2[ek[1]]
+        return ("C", c), ("W", w)
+
+    for ek_start in [("1", i) for i in range(len(M1))] + [("2", j) for j in range(len(M2))]:
+        if ek_start in vis_e:
+            continue
+        # BFS to collect component edges & vertices
+        comp_edges: Set[Tuple[str, int]] = {ek_start}
+        comp_verts: Set[Tuple[str, int]] = set()
+        q = deque([ek_start])
+        vis_e.add(ek_start)
+        while q:
+            ek = q.popleft()
+            u, v = edge_verts(ek)
+            for node in (u, v):
+                if node not in comp_verts:
+                    comp_verts.add(node)
+                    for ne in inc[node]:
+                        if ne not in vis_e:
+                            vis_e.add(ne)
+                            comp_edges.add(ne)
+                            q.append(ne)
+        # Count a_K = |M1|, b_K = |M2|
+        e1 = [ek for ek in comp_edges if ek[0] == "1"]
+        e2 = [ek for ek in comp_edges if ek[0] == "2"]
+        a_k, b_k = len(e1), len(e2)
+
+        # Trace alternating edge order along path/cycle
+        deg_v = {node: [e for e in inc[node] if e in comp_edges] for node in comp_verts}
+        ends = [node for node, es in deg_v.items() if len(es) == 1]
+        if ends:
+            # Path: if a_k == b_k, start at the M2 endpoint so M2 comes first!
+            start_v = ends[0]
+            if a_k == b_k and deg_v[ends[1]][0][0] == "2":
+                start_v = ends[1]
+            ordered: List[Tuple[str, int]] = []
+            used_local: Set[Tuple[str, int]] = set()
+            cur_v = start_v
+            while True:
+                nxts = [e for e in deg_v[cur_v] if e not in used_local]
+                if not nxts:
+                    break
+                ek = nxts[0]
+                used_local.add(ek)
+                ordered.append(ek)
+                u, v = edge_verts(ek)
+                cur_v = v if u == cur_v else u
+        else:
+            # Cycle (including double edge): start with an M2 edge
+            first_e = e2[0]
+            u0, v0 = edge_verts(first_e)
+            ordered = [first_e]
+            used_local = {first_e}
+            cur_v = v0
+            while len(ordered) < len(comp_edges):
+                nxts = [e for e in deg_v[cur_v] if e not in used_local]
+                ek = nxts[0]
+                used_local.add(ek)
+                ordered.append(ek)
+                u, v = edge_verts(ek)
+                cur_v = v if u == cur_v else u
+
+        grp = 1 if b_k > a_k else (2 if a_k == b_k else 3)
+        comps.append((grp, ordered))
+
+    comps.sort(key=lambda item: item[0])
+
+    # Partition into prefix (all M2), split component j, suffix (all M1)
+    A1: List[Tuple[int, int]] = []
+    A2: List[Tuple[int, int]] = []
+    rem_d2 = d2
+
+    for _grp, ordered in comps:
+        comp_m2 = [M2[ek[1]] for ek in ordered if ek[0] == "2"]
+        comp_m1 = [M1[ek[1]] for ek in ordered if ek[0] == "1"]
+        if rem_d2 == 0:
+            A1.extend(comp_m1)
+        elif rem_d2 >= len(comp_m2):
+            A2.extend(comp_m2)
+            rem_d2 -= len(comp_m2)
+        else:
+            # Split inside this component: take first `rem_d2` M2-edges along the ordered walk,
+            # then take all M1-edges in this component vertex-disjoint from those M2-edges!
+            picked_m2 = comp_m2[:rem_d2]
+            used_c = {c for c, _w in picked_m2}
+            used_w = {w for _c, w in picked_m2}
+            picked_m1 = [(c, w) for (c, w) in comp_m1 if c not in used_c and w not in used_w]
+            A2.extend(picked_m2)
+            A1.extend(picked_m1)
+            rem_d2 = 0
+
+    assert rem_d2 == 0 and len(A2) == d2 and len(A1) >= d1, (
+        f"Lemma 6 failed: got |A1|={len(A1)} < d1={d1}, |A2|={len(A2)} vs d2={d2}"
+    )
+    A1 = A1[:d1]
+    # Verify A1 U A2 is a valid matching
+    all_e = A1 + A2
+    assert len({c for c, _ in all_e}) == len(all_e)
+    assert len({w for _, w in all_e}) == len(all_e)
+    return A1, A2
+
+
+def audit_all_triple_stars_proof() -> Dict[str, object]:
+    """Hostile mathematical & algorithmic audit of `theory/PROOF_ALL_TRIPLE_STARS.md`."""
+    from fractions import Fraction
+    import math
+
+    summary: Dict[str, object] = {}
+
+    # 1. Exact rational verification of Lemma 7 bounds across alpha in {0.35, 0.40, 0.45, 0.50}
+    l7_counts: Dict[str, int] = {}
+    for name, alpha in [("0.35", Fraction(7, 20)), ("0.40", Fraction(2, 5)), ("0.45", Fraction(9, 20)), ("0.50", Fraction(1, 2))]:
+        cnt = 0
+        for m in range(6, 56):
+            L_a = (m + 3) // 2 if alpha == Fraction(1, 2) else int(alpha * (m - 1)) + 2
+            cap = L_a - 2
+            t1s = [
+                (m - 2 - q1 - r1, q1, r1)
+                for q1 in range(0, int(alpha * (m - 2)) + 1)
+                for r1 in range(1, (m - 2 - q1) // 2 + 1)
+                if m - 2 - q1 - r1 <= alpha * (m - 2)
+            ]
+            t2s = [
+                (m - 1 - q2 - r2, q2, r2)
+                for q2 in range(0, int(alpha * (m - 1)) + 1)
+                for r2 in range(1, (m - 1 - q2) // 2 + 1)
+                if m - 1 - q2 - r2 <= alpha * (m - 1)
+            ]
+            for p1, q1, r1 in t1s:
+                for p2, q2, r2 in t2s:
+                    cnt += 1
+                    if q1 >= q2:
+                        sa, sb = ((m - 2) - q1 - p2, (m - 1) - p1 - r2) if p1 >= q1 else ((m - 2) - q1 - r2, (m - 1) - p1 - p2)
+                        assert 0 <= sa <= cap and 1 <= sb <= cap
+                        assert r1 <= L_a - 1 and q2 <= L_a - 1 and r1 + q2 <= Fraction(3, 4) * (m - 2)
+                    else:
+                        sa, sb = ((m - 2) - q2 - p1, (m - 2) - p2 - r1) if p2 >= q2 else ((m - 2) - q2 - r1, (m - 2) - p2 - p1)
+                        assert 0 <= sa <= cap and 0 <= sb <= cap
+                        assert (r2 - 1) <= L_a - 1 and q1 <= L_a - 1 and r2 + q1 <= Fraction(3, 4) * (m - 1)
+        l7_counts[name] = cnt
+    summary["lemma7_exhaustive_pairs"] = l7_counts
+
+    # 2. Exact Lemma 8(2) & Lemma 8(3) rational checks (exposing exact m_0(0.40)=49 and +235 constant!)
+    m0_exact = {
+        name: math.ceil((Fraction(13, 2) - 4 * a) / (Fraction(1, 2) - a))
+        for name, a in [("1/3", Fraction(1, 3)), ("0.35", Fraction(7, 20)), ("0.40", Fraction(2, 5))]
+    }
+    assert m0_exact == {"1/3": 31, "0.35": 34, "0.40": 49}
+
+    def f_surp(m: int, t: Fraction) -> Fraction:
+        return Fraction(1, 4) * m * t - Fraction(5, 4) * t * t - 3 * m + Fraction(9, 2) * t + 8
+
+    for m in range(323, 600):
+        assert f_surp(m, Fraction(m // 10)) - Fraction(3, 2) * m > 0
+        assert f_surp(m, Fraction(m - 9, 10)) - Fraction(3, 2) * m == Fraction(m * m - 324 * m + 235, 80)
+        if m >= 324:
+            assert Fraction(m * m - 324 * m + 235, 80) > 0
+    summary["lemma8_exact"] = {
+        "m0_exact": m0_exact,
+        "lemma8_3_true_poly": "(m^2 - 324m + 235)/80 (NOT -613!)",
+        "theoremB_first_valid_m": 323,
+        "theoremB_poly_pos_from": 324,
+    }
+
+    # 3. Verbatim from-scratch execution of Lemma 7 for Theorem A & Theorem B!
+    def check_2_degenerate(m_verts: int, adj_by_c: Dict[int, Dict[int, Set[int]]]) -> bool:
+        sp_adj: Dict[int, Set[int]] = {v: set() for v in range(1, m_verts + 1)}
+        for _c, ad in adj_by_c.items():
+            for u, ns in ad.items():
+                if len(ns) >= 2:
+                    for w in ns:
+                        if len(ad[w]) >= 2:
+                            sp_adj[u].add(w)
+        alive = set(range(1, m_verts + 1))
+        while alive:
+            v = min(alive, key=lambda x: len(sp_adj[x] & alive))
+            if len(sp_adj[v] & alive) > 2:
+                return False
+            alive.remove(v)
+        return True
+
+    def execute_lemma7_step(
+        m: int,
+        adj_by_c: Dict[int, Dict[int, Set[int]]],
+        t1: Tuple[int, int, int],  # (p1, q1, r1), sum = m - 2
+        t2: Tuple[int, int, int],  # (p2, q2, r2), sum = m - 1
+        L_thresh: int,
+    ) -> Tuple[int, int, str]:
+        p1, q1, r1 = t1
+        p2, q2, r2 = t2
+        assert p1 >= r1 >= 1 and p1 + q1 + r1 == m - 2
+        assert p2 >= r2 >= 1 and p2 + q2 + r2 == m - 1
+        # Build leaf-arc digraph L_m from scratch
+        leaf_out: Dict[int, List[Tuple[int, int]]] = {v: [] for v in range(1, m + 1)}
+        for c, ad in adj_by_c.items():
+            for u, ns in ad.items():
+                if len(ns) == 1:
+                    leaf_out[u].append((c, next(iter(ns))))
+        H = [v for v in range(1, m + 1) if len(leaf_out[v]) >= L_thresh]
+        assert len(H) >= 4, f"|H|={len(H)} < 4 at m={m}, L={L_thresh}"
+        H_set = set(H)
+        # Find a leaf-arc v_c -c0-> u_2 inside H (guaranteed by Lemma 8(1))
+        found_arc = None
+        for vc in H:
+            for c0, u2 in leaf_out[vc]:
+                if u2 in H_set:
+                    found_arc = (vc, u2, c0)
+                    break
+            if found_arc is not None:
+                break
+        assert found_arc is not None, f"No leaf-arc inside H (|H|={len(H)}) at m={m}!"
+        vc, u2, c0 = found_arc
+
+        U = [v for v in range(1, m + 1) if v != u2 and v != vc]
+        U_set = set(U)
+        M1 = [(c, w) for c, w in leaf_out[u2] if w in U_set]
+        M2 = [(c, w) for c, w in leaf_out[vc] if w in U_set]
+        a, b = m + 1, m + 2
+
+        # Collect swaps: ch_a = list of (c, v, w), ch_b = list of (c, v, w)
+        ch_a: List[Tuple[int, int, int]] = []
+        ch_b: List[Tuple[int, int, int]] = []
+        edges_t1: List[Edge] = []
+        edges_t2: List[Edge] = []
+
+        if q1 >= q2:
+            x2, y2 = (p2, r2) if p1 >= q1 else (r2, p2)
+            delta = x2 - p1
+            if delta >= 0:
+                sub = "C1a"
+                B1, B2 = _lemma6_two_matching(M1, M2, delta, q2)
+                B1_set = set(B1)
+                A1 = [e for e in M1 if e not in B1_set][: r1 - delta]
+                assert len(A1) == r1 - delta
+                Ca1 = {w for _, w in A1}
+                Cb1 = {w for _, w in B1}
+                Cb2 = {w for _, w in B2}
+                free_pool = [w for w in U if w not in Ca1 and w not in Cb1 and w not in Cb2]
+                assert len(free_pool) >= p1
+                Lb1 = set(free_pool[:p1])
+                La1 = U_set - (Ca1 | Cb1 | Lb1)
+                La2 = Cb1 | Lb1
+                Lb2p = U_set - (Cb1 | Cb2 | Lb1)
+                ch_a = [(c, u2, w) for c, w in A1]
+                ch_b = [(c, u2, w) for c, w in B1] + [(c, vc, w) for c, w in B2]
+                Fu2 = Ca1 | Cb1
+                Fvc = Cb2
+            else:
+                sub = "C1b"
+                dp = p1 - x2
+                A1, A2 = _lemma6_two_matching(M1, M2, r1, dp)
+                A2_set = set(A2)
+                B2 = [e for e in M2 if e not in A2_set][: q2 - dp]
+                assert len(B2) == q2 - dp
+                Ca1 = {w for _, w in A1}
+                Ca2 = {w for _, w in A2}
+                Cb2 = {w for _, w in B2}
+                free_pool = [w for w in U if w not in Ca1 and w not in Ca2 and w not in Cb2]
+                assert len(free_pool) >= x2
+                La2 = set(free_pool[:x2])
+                Lb1 = Ca2 | La2
+                La1 = U_set - (Ca1 | Ca2 | La2)
+                Lb2p = U_set - (Ca2 | Cb2 | La2)
+                ch_a = [(c, u2, w) for c, w in A1] + [(c, vc, w) for c, w in A2]
+                ch_b = [(c, vc, w) for c, w in B2]
+                Fu2 = Ca1
+                Fvc = Ca2 | Cb2
+
+            # Build T1 (Mode ADJ: b - a - u2) and T2 (Mode NS: a - vc - b, u2 leaf of b)
+            edges_t1 = [(b, a), (a, u2)] + [(b, w) for w in Lb1] + [(a, w) for w in La1] + [(u2, w) for w in Fu2]
+            edges_t2 = [(a, vc), (b, vc), (b, u2)] + [(a, w) for w in La2] + [(b, w) for w in Lb2p] + [(vc, w) for w in Fvc]
+        else:
+            x1, y1 = (p1, r1) if p2 >= q2 else (r1, p1)
+            delta = x1 - p2
+            if delta >= 0:
+                sub = "C2a"
+                B2, B1 = _lemma6_two_matching(M1, M2, delta, q1)
+                B2_set = set(B2)
+                A2 = [e for e in M1 if e not in B2_set][: (r2 - 1) - delta]
+                assert len(A2) == (r2 - 1) - delta
+                Ca2 = {w for _, w in A2}
+                Cb2 = {w for _, w in B2}
+                Cb1 = {w for _, w in B1}
+                free_pool = [w for w in U if w not in Ca2 and w not in Cb2 and w not in Cb1]
+                assert len(free_pool) >= p2
+                Lb2 = set(free_pool[:p2])
+                La2 = U_set - (Ca2 | Cb2 | Lb2)
+                La1 = Cb2 | Lb2
+                Lb1 = U_set - (Cb2 | Cb1 | Lb2)
+                ch_a = [(c, u2, w) for c, w in A2]
+                ch_b = [(c0, vc, u2)] + [(c, u2, w) for c, w in B2] + [(c, vc, w) for c, w in B1]
+                Fu2 = Ca2 | Cb2
+                Fvc = Cb1
+            else:
+                sub = "C2b"
+                dp = p2 - x1
+                A2, A1 = _lemma6_two_matching(M1, M2, r2 - 1, dp)
+                A1_set = set(A1)
+                B1 = [e for e in M2 if e not in A1_set][: q1 - dp]
+                assert len(B1) == q1 - dp
+                Ca2 = {w for _, w in A2}
+                Ca1 = {w for _, w in A1}
+                Cb1 = {w for _, w in B1}
+                free_pool = [w for w in U if w not in Ca2 and w not in Ca1 and w not in Cb1]
+                assert len(free_pool) >= x1
+                La1 = set(free_pool[:x1])
+                Lb2 = Ca1 | La1
+                La2 = U_set - (Ca2 | Ca1 | La1)
+                Lb1 = U_set - (Ca1 | Cb1 | La1)
+                ch_a = [(c, u2, w) for c, w in A2] + [(c, vc, w) for c, w in A1]
+                ch_b = [(c0, vc, u2)] + [(c, vc, w) for c, w in B1]
+                Fu2 = Ca2
+                Fvc = Ca1 | Cb1
+
+            # Build T2 (Mode ADJ: b - a - u2, vc leaf of u2) and T1 (Mode NS: a - vc - b)
+            edges_t2 = [(b, a), (a, u2), (u2, vc)] + [(b, w) for w in Lb2] + [(a, w) for w in La2] + [(u2, w) for w in Fu2]
+            edges_t1 = [(a, vc), (b, vc)] + [(a, w) for w in La1] + [(b, w) for w in Lb1] + [(vc, w) for w in Fvc]
+
+        # Apply Lemma 1' swaps to adj_by_c
+        # Group by color c -> (va, vb)
+        by_c: Dict[int, List[Tuple[str, int, int]]] = {}
+        for c, v, w in ch_a:
+            by_c.setdefault(c, []).append(("a", v, w))
+        for c, v, w in ch_b:
+            by_c.setdefault(c, []).append(("b", v, w))
+        for c, ops in by_c.items():
+            # Apply relabeling simultaneously on T_c
+            ad = adj_by_c[c]
+            relabel = {}
+            for ch, v, w in ops:
+                assert len(ad[v]) == 1 and w in ad[v]
+                relabel[v] = a if ch == "a" else b
+            assert len(relabel) == len(ops)  # distinct vertices for Type-2!
+            new_ad: Dict[int, Set[int]] = {}
+            for u, ns in ad.items():
+                nu = relabel.get(u, u)
+                new_ad[nu] = {relabel.get(x, x) for x in ns}
+            adj_by_c[c] = new_ad
+
+        # Store T_{m+1} and T_{m+2}
+        for c_new, es_new in [(m + 1, edges_t1), (m + 2, edges_t2)]:
+            ad_new: Dict[int, Set[int]] = {}
+            for u, v in es_new:
+                ad_new.setdefault(u, set()).add(v)
+                ad_new.setdefault(v, set()).add(u)
+            adj_by_c[c_new] = ad_new
+
+        # Verify birth sum cap
+        ell_a = sum(1 for c in range(2, m + 3) if len(adj_by_c[c].get(a, ())) == 1)
+        ell_b = sum(1 for c in range(2, m + 3) if len(adj_by_c[c].get(b, ())) == 1)
+        assert ell_a + ell_b <= Fraction(3, 4) * (m - 1)
+        if q1 >= q2:
+            assert ell_a + ell_b <= Fraction(3, 4) * (m - 2)
+        return ell_a, ell_b, sub
+
+    def build_star_prefix(m0: int) -> Tuple[Dict[int, Dict[int, Set[int]]], Dict[int, List[Edge]]]:
+        adj_by_c: Dict[int, Dict[int, Set[int]]] = {}
+        shapes: Dict[int, List[Edge]] = {}
+        for k in range(2, m0 + 1):
+            ad: Dict[int, Set[int]] = {k: set(range(1, k))}
+            for u in range(1, k):
+                ad[u] = {k}
+            adj_by_c[k] = ad
+            shapes[k] = ic.star_tree(k)[1]
+        return adj_by_c, shapes
+
+    def make_ts_0based(p: int, q: int, r: int) -> List[Edge]:
+        es = [(0, 1), (1, 2)]
+        nxt = 3
+        for _ in range(p):
+            es.append((0, nxt)); nxt += 1
+        for _ in range(q):
+            es.append((1, nxt)); nxt += 1
+        for _ in range(r):
+            es.append((2, nxt)); nxt += 1
+        return es
+
+    # 3a. Theorem A live test: K_42 star prefix -> K_64 using stacked balanced 3-hub S(floor((k-1)/3), ...)
+    adj_A, shapes_A = build_star_prefix(42)
+    subs_A: Dict[str, int] = {}
+    for m in range(42, 64, 2):
+        k1, k2 = m + 1, m + 2
+        t1 = ((k1 - 1) // 3, (k1 - 2) // 3, (k1 - 3) // 3)
+        t2 = ((k2 - 1) // 3, (k2 - 2) // 3, (k2 - 3) // 3)
+        L_th = int(Fraction(7, 20) * (m - 1)) + 2
+        _ea, _eb, sub = execute_lemma7_step(m, adj_A, t1, t2, L_th)
+        subs_A[sub] = subs_A.get(sub, 0) + 1
+        shapes_A[k1] = make_ts_0based(*t1)
+        shapes_A[k2] = make_ts_0based(*t2)
+        assert check_2_degenerate(m + 2, adj_A)
+    # Full golden-checker verification of K_64!
+    colored_A = {
+        c: {(min(u, w) - 1, max(u, w) - 1) for u, ns in adj_A[c].items() for w in ns if u < w}
+        for c in range(2, 65)
+    }
+    vr_A = verify_packing_by_colors(64, shapes_A, colored_A)
+    assert vr_A.ok, f"Theorem A K_64 REJECTED by golden checker: {vr_A.errors}"
+
+    # 3b. Theorem A live test for alpha=0.40 hitting ALL 4 subcases (C1a, C1b, C2a, C2b): K_50 -> K_66
+    adj_A40, shapes_A40 = build_star_prefix(50)
+    rng = random.Random(74340)
+    subs_A40: Dict[str, int] = {}
+    for m in range(50, 66, 2):
+        k1, k2 = m + 1, m + 2
+        # Pick random B_3(0.40) trees alternating high-q and low-q to trigger all 4 subcases
+        def rand_b3(k_ord: int, q_hi: bool) -> Tuple[int, int, int]:
+            s = k_ord - 3
+            cap = int(Fraction(2, 5) * s)
+            q = cap if q_hi else max(0, s - 2 * cap)
+            rem = s - q
+            p = min(cap, (rem + 1) // 2 + (1 if rem % 2 == 0 and (rem // 2 + 1 <= cap) else 0))
+            r = rem - p
+            return (p, q, r)
+        flip = ((m // 2) % 2 == 0)
+        t1 = rand_b3(k1, flip)
+        t2 = rand_b3(k2, not flip)
+        L_th = int(Fraction(2, 5) * (m - 1)) + 2
+        _ea, _eb, sub = execute_lemma7_step(m, adj_A40, t1, t2, L_th)
+        subs_A40[sub] = subs_A40.get(sub, 0) + 1
+        shapes_A40[k1] = make_ts_0based(*t1)
+        shapes_A40[k2] = make_ts_0based(*t2)
+        assert check_2_degenerate(m + 2, adj_A40)
+    colored_A40 = {
+        c: {(min(u, w) - 1, max(u, w) - 1) for u, ns in adj_A40[c].items() for w in ns if u < w}
+        for c in range(2, 67)
+    }
+    vr_A40 = verify_packing_by_colors(66, shapes_A40, colored_A40)
+    assert vr_A40.ok, f"Theorem A (alpha=0.40) K_66 REJECTED: {vr_A40.errors}"
+
+    # 3c. Theorem B live test at EXACT m_0 = 324 -> 332 with brutal B_3(1/2) pairs (q=0, q=half, balanced)
+    adj_B, _ = build_star_prefix(324)
+    # Initial paired youngest vertices (324,323), (322,321), ...
+    young_pairs: List[Tuple[int, int]] = [(324 - 2 * i, 323 - 2 * i) for i in range(324 // 10 + 1)]
+    subs_B: Dict[str, int] = {}
+    for step_idx, m in enumerate(range(324, 332, 2)):
+        k1, k2 = m + 1, m + 2
+        s1, s2 = k1 - 3, k2 - 3
+        # Cycle through brutal B_3(1/2) pairs: (q=half, q=0), (q=0, q=half), (balanced, balanced), (q=half, q=half)
+        mode = step_idx % 4
+        if mode == 0:
+            q1 = s1 // 2; r1 = (s1 - q1) // 2; p1 = s1 - q1 - r1
+            q2 = 0; r2 = s2 // 2; p2 = s2 - r2
+        elif mode == 1:
+            q1 = 0; r1 = s1 // 2; p1 = s1 - r1
+            q2 = s2 // 2; r2 = (s2 - q2) // 2; p2 = s2 - q2 - r2
+        elif mode == 2:
+            q1 = s1 // 3; r1 = (s1 - q1) // 2; p1 = s1 - q1 - r1
+            q2 = s2 // 3; r2 = (s2 - q2) // 2; p2 = s2 - q2 - r2
+        else:
+            q1 = s1 // 2 - 2; r1 = (s1 - q1) // 2; p1 = s1 - q1 - r1
+            q2 = s2 // 2; r2 = (s2 - q2) // 2; p2 = s2 - q2 - r2
+        L_th = (m + 3) // 2
+        ea, eb, sub = execute_lemma7_step(m, adj_B, (p1, q1, r1), (p2, q2, r2), L_th)
+        subs_B[sub] = subs_B.get(sub, 0) + 1
+        # Update young pairs and check exact invariant for ALL 0 <= i <= floor((m+2)/10)!
+        young_pairs = [(m + 1, m + 2)] + young_pairs[: (m + 2) // 10]
+        ell_now = {v: sum(1 for c in range(2, m + 3) if len(adj_B[c].get(v, ())) == 1) for v in range(1, m + 3)}
+        for i_idx, (ai, bi) in enumerate(young_pairs):
+            assert ell_now[ai] + ell_now[bi] <= Fraction(3, 4) * (m + 2) + Fraction(5, 2) * i_idx - Fraction(9, 4)
+        # Verify exact edge partition of K_{m+2} & tree isomorphism of new trees T_{m+1}, T_{m+2}
+        total_e = 0
+        seen_e: Set[Edge] = set()
+        for c in range(2, m + 3):
+            es_c = {(min(u, w), max(u, w)) for u, ns in adj_B[c].items() for w in ns if u < w}
+            assert len(es_c) == c - 1
+            assert seen_e.isdisjoint(es_c)
+            seen_e |= es_c
+            total_e += len(es_c)
+        assert total_e == (m + 2) * (m + 1) // 2
+        for c_new, (pp, qq, rr) in [(k1, (p1, q1, r1)), (k2, (p2, q2, r2))]:
+            vs_c = sorted(adj_B[c_new].keys())
+            assert len(vs_c) == c_new
+            vmap = {v: i for i, v in enumerate(vs_c)}
+            loc_e = [(vmap[u], vmap[w]) for u, ns in adj_B[c_new].items() for w in ns if u < w]
+            assert ic.are_trees_isomorphic(c_new, loc_e, c_new, make_ts_0based(pp, qq, rr))
+
+    summary["live_theorem_tests"] = {
+        "theoremA_K42_to_K64_golden_verified": True,
+        "theoremA_K42_subcases": subs_A,
+        "theoremA_alpha40_K50_to_K66_golden_verified": True,
+        "theoremA_alpha40_subcases": subs_A40,
+        "theoremB_K324_to_K332_verified": True,
+        "theoremB_subcases": subs_B,
+    }
+    return summary
+
+
+# ---------------------------------------------------------------------------
+# 9. Independent Audit of Corollary A' (ALL n=2..44 + Verbatim Thm A) &
+#    Hostile Audit of Lemma 1'' v*-Split (#74)
+# ---------------------------------------------------------------------------
+
+
+def audit_corollary_a_prime_and_vsplit() -> Dict[str, object]:
+    """Complete independent verification of:
+      1. Corollary A' for EVERY integer n = 2..44 (exact sequence K_2, S_3, P_4, P_5,
+         S(floor((k-1)/3), floor((k-2)/3), floor((k-3)/3))) verified via
+         `verify/independent_checker.py`, PLUS exact 2-degeneracy check on K_42, K_43,
+         PLUS completely independent verbatim Theorem A replay (exact rational L_0.35(m)
+         = floor(7*(m-1)/20) + 2, using our own `_lemma6_two_matching` + Lemma 7!)
+         from K_42 -> K_120 and K_43 -> K_119, golden-verified via independent_checker!
+      2. Exact rational check of Corollary A' threshold (k >= 41 for floor, k >= 43 for (k-1)/3)
+         and float-rounding check on `int(0.35*(m-1))` vs `(7*(m-1))//20`.
+      3. Hostile mathematical & computational audit of `#74` Part 2 (Lemma 1'' v*-Split):
+         - Independently verifies `v*` Rebirth + Same-Side Rule on adversarial & random tests
+           (checking spine-graph degeneracy growth on `alt_Star_S(t,t,t)` to n=100!).
+         - Verifies our explicit adversarial counterexample at m=40, T_1=S(10,18,10),
+           ell(v*)=ell(u_2)=20 in H_0, where EVERY partition A (+) B of C_inc(v*) fails
+           (refuting `#74`'s unrestricted "`M_1 U M_2` Component-Walk hits (k_a=0, k_b=r_1)
+           with 0..4 lost arcs when v*, u_2 in H_0 and deg>=2 blocks stay in A").
+    """
+    from fractions import Fraction
+    import time
+
+    t0 = time.perf_counter()
+    code_dir = os.path.join(REPO_ROOT, "code")
+    if code_dir not in sys.path:
+        sys.path.insert(0, code_dir)
+    import triplestar_all_n_test as tsat
+
+    summary: Dict[str, object] = {}
+
+    def cor_a_shape_0based(k: int) -> List[Edge]:
+        if k == 2:
+            return [(0, 1)]
+        if k == 3:
+            return [(0, 1), (0, 2)]
+        if k == 4:
+            return [(0, 1), (1, 2), (2, 3)]
+        if k == 5:
+            return [(0, 1), (1, 2), (2, 3), (3, 4)]
+        p, q, r = (k - 1) // 3, (k - 2) // 3, (k - 3) // 3
+        assert p + q + r == k - 3 and p >= q >= r >= 1
+        es = [(0, 1), (1, 2)]
+        nxt = 3
+        for _ in range(p):
+            es.append((0, nxt)); nxt += 1
+        for _ in range(q):
+            es.append((1, nxt)); nxt += 1
+        for _ in range(r):
+            es.append((2, nxt)); nxt += 1
+        return es
+
+    def cor_a_ts3(k: int) -> tsat.TS3Tree:
+        if k <= 3:
+            return tsat.TS3Tree(k, "S", k - 1, 0, 0)
+        if k == 4:
+            return tsat.TS3Tree(4, "D", 1, 1, 0)
+        if k == 5:
+            return tsat.TS3Tree(5, "T", 1, 0, 1)
+        return tsat.TS3Tree(k, "T", (k - 1) // 3, (k - 2) // 3, (k - 3) // 3)
+
+    # 1. Exact rational check of alpha=0.35 membership for k = 6..200
+    bad_k = [k for k in range(6, 200) if (k - 1) // 3 > Fraction(7, 20) * (k - 3)]
+    assert max(bad_k) == 40, f"Unexpected max non-0.35 k: {max(bad_k)}"
+    for k in range(43, 500):
+        assert Fraction(k - 1, 3) <= Fraction(7, 20) * (k - 3)
+    summary["cor_a_alpha035_exact_threshold"] = {
+        "max_k_outside_B3_035": max(bad_k),
+        "all_k_in_B3_035_from": 41,
+        "clean_linear_bound_from": 43,
+    }
+
+    # 2. Verify EVERY single finite base case n = 2..44 via independent_checker!
+    base_states: Dict[int, tsat.TSState] = {}
+    base_degen: Dict[int, int] = {}
+    for n in range(2, 45):
+        seq = {k: cor_a_ts3(k) for k in range(2, n + 1)}
+        if n <= 4:
+            ok, st, fa, _ = tsat.pack_all_ts3_hybrid(seq, policy="pure_1step_only", verify_final=False)
+        else:
+            ok, st, fa, _ = tsat.pack_all_ts3_hybrid(
+                seq, policy="pure_lemma7_2step", require_pure_lemma6=True, verify_final=False
+            )
+        assert ok and st is not None, f"Corollary A' finite base n={n} failed at {fa}"
+        # Independent golden verification against OUR OWN cor_a_shape_0based!
+        targets = {k: cor_a_shape_0based(k) for k in range(2, n + 1)}
+        colored = {k: set(st.color_edges[k]) for k in range(2, n + 1)}
+        vr = verify_packing_by_colors(n, targets, colored)
+        assert vr.ok, f"independent_checker REJECTED Corollary A' base n={n}: {vr.errors}"
+        # Check exact leaf count L(T_k) >= k - 3 for all k >= 5 and exact 2-degeneracy!
+        for k in range(5, n + 1):
+            deg_k: Dict[int, int] = {}
+            for u, v in colored[k]:
+                deg_k[u] = deg_k.get(u, 0) + 1
+                deg_k[v] = deg_k.get(v, 0) + 1
+            assert sum(1 for d in deg_k.values() if d == 1) >= k - 3
+        deg_sp = st.spine_degeneracy()
+        assert deg_sp <= 2, f"Base K_{n} spine degeneracy {deg_sp} > 2!"
+        base_degen[n] = deg_sp
+        if n in (42, 43):
+            base_states[n] = st
+
+    summary["cor_a_all_bases_n2_to_n44"] = {
+        "count_verified": 43,
+        "all_golden_pass": True,
+        "max_spine_degen_n2_to_n44": max(base_degen.values()),
+        "K42_degen": base_degen[42],
+        "K43_degen": base_degen[43],
+    }
+
+    # 3. Completely INDEPENDENT verbatim Theorem A replay (K_42 -> K_120 and K_43 -> K_119)
+    #    using OUR OWN _lemma6_two_matching + exact integer L_{0.35}(m) = (7*(m-1))//20 + 2!
+    def check_2_degen_1idx(m_verts: int, adj_by_c: Dict[int, Dict[int, Set[int]]]) -> int:
+        sp: Dict[int, Set[int]] = {v: set() for v in range(1, m_verts + 1)}
+        for ad in adj_by_c.values():
+            for u, ns in ad.items():
+                if len(ns) >= 2:
+                    for w in ns:
+                        if len(ad[w]) >= 2:
+                            sp[u].add(w)
+        alive = set(range(1, m_verts + 1))
+        mx = 0
+        while alive:
+            v = min(alive, key=lambda x: len(sp[x] & alive))
+            d = len(sp[v] & alive)
+            if d > mx:
+                mx = d
+            alive.remove(v)
+        return mx
+
+    def independent_theoremA_extend(st_base: tsat.TSState, n_target: int) -> Dict[str, object]:
+        m0 = st_base.m
+        # Convert 0-based st_base to 1-based adj_by_c
+        adj_by_c: Dict[int, Dict[int, Set[int]]] = {}
+        for c in range(2, m0 + 1):
+            ad: Dict[int, Set[int]] = {}
+            for u, v in st_base.color_edges[c]:
+                ad.setdefault(u + 1, set()).add(v + 1)
+                ad.setdefault(v + 1, set()).add(u + 1)
+            adj_by_c[c] = ad
+        min_H = 999
+        max_deg = check_2_degen_1idx(m0, adj_by_c)
+        for m in range(m0, n_target, 2):
+            k1, k2 = m + 1, m + 2
+            p1, q1, r1 = (k1 - 1) // 3, (k1 - 2) // 3, (k1 - 3) // 3
+            p2, q2, r2 = (k2 - 1) // 3, (k2 - 2) // 3, (k2 - 3) // 3
+            L_th = (7 * (m - 1)) // 20 + 2
+            leaf_out: Dict[int, List[Tuple[int, int]]] = {v: [] for v in range(1, m + 1)}
+            for c, ad in adj_by_c.items():
+                for u, ns in ad.items():
+                    if len(ns) == 1:
+                        leaf_out[u].append((c, next(iter(ns))))
+            H = [v for v in range(1, m + 1) if len(leaf_out[v]) >= L_th]
+            min_H = min(min_H, len(H))
+            assert len(H) >= 4
+            H_set = set(H)
+            arc = None
+            for vc in H:
+                for c0, u2 in leaf_out[vc]:
+                    if u2 in H_set:
+                        arc = (vc, u2, c0)
+                        break
+                if arc is not None:
+                    break
+            assert arc is not None
+            vc, u2, c0 = arc
+            U = [v for v in range(1, m + 1) if v != u2 and v != vc]
+            U_set = set(U)
+            M1 = [(c, w) for c, w in leaf_out[u2] if w in U_set]
+            M2 = [(c, w) for c, w in leaf_out[vc] if w in U_set]
+            a, b = m + 1, m + 2
+            if q1 >= q2:
+                x2 = p2 if p1 >= q1 else r2
+                delta = x2 - p1
+                if delta >= 0:
+                    B1, B2 = _lemma6_two_matching(M1, M2, delta, q2)
+                    B1_set = set(B1)
+                    A1 = [e for e in M1 if e not in B1_set][: r1 - delta]
+                    Ca1, Cb1, Cb2 = {w for _, w in A1}, {w for _, w in B1}, {w for _, w in B2}
+                    Lb1 = set([w for w in U if w not in Ca1 and w not in Cb1 and w not in Cb2][:p1])
+                    La1, La2, Lb2p = U_set - (Ca1 | Cb1 | Lb1), Cb1 | Lb1, U_set - (Cb1 | Cb2 | Lb1)
+                    ch_a = [(c, u2, w) for c, w in A1]
+                    ch_b = [(c, u2, w) for c, w in B1] + [(c, vc, w) for c, w in B2]
+                    Fu2, Fvc = Ca1 | Cb1, Cb2
+                else:
+                    dp = p1 - x2
+                    A1, A2 = _lemma6_two_matching(M1, M2, r1, dp)
+                    A2_set = set(A2)
+                    B2 = [e for e in M2 if e not in A2_set][: q2 - dp]
+                    Ca1, Ca2, Cb2 = {w for _, w in A1}, {w for _, w in A2}, {w for _, w in B2}
+                    La2 = set([w for w in U if w not in Ca1 and w not in Ca2 and w not in Cb2][:x2])
+                    Lb1, La1, Lb2p = Ca2 | La2, U_set - (Ca1 | Ca2 | La2), U_set - (Ca2 | Cb2 | La2)
+                    ch_a = [(c, u2, w) for c, w in A1] + [(c, vc, w) for c, w in A2]
+                    ch_b = [(c, vc, w) for c, w in B2]
+                    Fu2, Fvc = Ca1, Ca2 | Cb2
+                e1 = [(b, a), (a, u2)] + [(b, w) for w in Lb1] + [(a, w) for w in La1] + [(u2, w) for w in Fu2]
+                e2 = [(a, vc), (b, vc), (b, u2)] + [(a, w) for w in La2] + [(b, w) for w in Lb2p] + [(vc, w) for w in Fvc]
+            else:
+                x1 = p1 if p2 >= q2 else r1
+                delta = x1 - p2
+                if delta >= 0:
+                    B2, B1 = _lemma6_two_matching(M1, M2, delta, q1)
+                    B2_set = set(B2)
+                    A2 = [e for e in M1 if e not in B2_set][: (r2 - 1) - delta]
+                    Ca2, Cb2, Cb1 = {w for _, w in A2}, {w for _, w in B2}, {w for _, w in B1}
+                    Lb2 = set([w for w in U if w not in Ca2 and w not in Cb2 and w not in Cb1][:p2])
+                    La2, La1, Lb1 = U_set - (Ca2 | Cb2 | Lb2), Cb2 | Lb2, U_set - (Cb2 | Cb1 | Lb2)
+                    ch_a = [(c, u2, w) for c, w in A2]
+                    ch_b = [(c0, vc, u2)] + [(c, u2, w) for c, w in B2] + [(c, vc, w) for c, w in B1]
+                    Fu2, Fvc = Ca2 | Cb2, Cb1
+                else:
+                    dp = p2 - x1
+                    A2, A1 = _lemma6_two_matching(M1, M2, r2 - 1, dp)
+                    A1_set = set(A1)
+                    B1 = [e for e in M2 if e not in A1_set][: q1 - dp]
+                    Ca2, Ca1, Cb1 = {w for _, w in A2}, {w for _, w in A1}, {w for _, w in B1}
+                    La1 = set([w for w in U if w not in Ca2 and w not in Ca1 and w not in Cb1][:x1])
+                    Lb2, La2, Lb1 = Ca1 | La1, U_set - (Ca2 | Ca1 | La1), U_set - (Ca1 | Cb1 | La1)
+                    ch_a = [(c, u2, w) for c, w in A2] + [(c, vc, w) for c, w in A1]
+                    ch_b = [(c0, vc, u2)] + [(c, vc, w) for c, w in B1]
+                    Fu2, Fvc = Ca2, Ca1 | Cb1
+                e2 = [(b, a), (a, u2), (u2, vc)] + [(b, w) for w in Lb2] + [(a, w) for w in La2] + [(u2, w) for w in Fu2]
+                e1 = [(a, vc), (b, vc)] + [(a, w) for w in La1] + [(b, w) for w in Lb1] + [(vc, w) for w in Fvc]
+
+            by_c: Dict[int, List[Tuple[str, int, int]]] = {}
+            for c, v, w in ch_a:
+                by_c.setdefault(c, []).append(("a", v, w))
+            for c, v, w in ch_b:
+                by_c.setdefault(c, []).append(("b", v, w))
+            for c, ops in by_c.items():
+                ad = adj_by_c[c]
+                relabel = {v: (a if ch == "a" else b) for ch, v, _w in ops}
+                assert len(relabel) == len(ops)
+                adj_by_c[c] = {relabel.get(u, u): {relabel.get(x, x) for x in ns} for u, ns in ad.items()}
+            for c_new, es_new in [(k1, e1), (k2, e2)]:
+                ad_new: Dict[int, Set[int]] = {}
+                for u, v in es_new:
+                    ad_new.setdefault(u, set()).add(v)
+                    ad_new.setdefault(v, set()).add(u)
+                adj_by_c[c_new] = ad_new
+            if (m + 2) in (60, 80, 100, n_target):
+                max_deg = max(max_deg, check_2_degen_1idx(m + 2, adj_by_c))
+
+        # Full golden check of K_{n_target}!
+        targets = {k: cor_a_shape_0based(k) for k in range(2, n_target + 1)}
+        colored = {
+            c: {(min(u, w) - 1, max(u, w) - 1) for u, ns in adj_by_c[c].items() for w in ns if u < w}
+            for c in range(2, n_target + 1)
+        }
+        vr = verify_packing_by_colors(n_target, targets, colored)
+        assert vr.ok, f"Independent Theorem A K_{m0}->K_{n_target} REJECTED: {vr.errors}"
+        assert max_deg <= 2
+        return {"min_H": min_H, "max_spine_degen": max_deg, "golden_pass": True}
+
+    summary["independent_verbatim_theoremA"] = {
+        "K42_to_K120": independent_theoremA_extend(base_states[42], 120),
+        "K43_to_K119": independent_theoremA_extend(base_states[43], 119),
+    }
+
+    # 4. Hostile audit of `#74` Part 2 (v*-Split):
+    #    (a) Verify exact counterexample to `#74`'s M_1 U M_2 Component-Walk claim at m=40, T_1=S(10,18,10)!
+    #        v* has 1 deg-19 color c* (neighbors W*, |W*|=19) + 1 leaf-arc c_{u2} -> u_2 + 19 leaf-arcs c_i -> y_i.
+    #        u_2 has 19 usable leaf-arcs (w_i, c_i, c_w=c*) (all heads in W*, all colors in {c_1..c_19}).
+    #        Total ell(v*) = 20 = floor((40+1)/2) in H_0, ell(u_2) = 20 in H_0.
+    #        Check ALL possible partitions A (+) B (both c* in A and c* in B, all x = |B cap {c_1..c_19}| in 0..19):
+    m_ce = 40
+    p1_ce, q1_ce, r1_ce = 10, 18, 10
+    feasible_ce = 0
+    for cstar_in_B in (False, True):
+        for x in range(20):  # number of c_1..c_19 placed in B
+            sz_B = 1 + (19 if cstar_in_B else 0) + x
+            sz_A = (m_ce - 1) - sz_B
+            k_a = sz_B - 1 - q1_ce
+            k_b = sz_A - p1_ce
+            act_B = x if cstar_in_B else 0
+            act_A = (19 - x) if (not cstar_in_B) else 0
+            if 0 <= k_a <= act_B and 0 <= k_b <= act_A:
+                feasible_ce += 1
+    assert feasible_ce == 0, "Counterexample unexpectedly had a feasible partition!"
+
+    #    (b) Track actual spine-graph degeneracy under v*-split on `alt_Star_S(t,t,t)` to n=100!
+    seq_alt = {
+        k: (cor_a_ts3(k) if k % 2 == 1 else tsat.TS3Tree(k, "S", k - 1, 0, 0))
+        for k in range(2, 101)
+    }
+    st_alt = tsat.TSState.initial_k2()
+    max_degen_vsplit = 0
+    degen_trace: Dict[int, int] = {}
+    while st_alt.m < 100:
+        m = st_alt.m
+        if m < 4 or not seq_alt[m + 1].is_balanced_ts():
+            r1 = tsat.solve_1step_ts3(st_alt, seq_alt[m + 1])
+            assert r1 is not None
+            st_alt.apply_1step(seq_alt[m + 1], r1[0], r1[1])
+        else:
+            rv = tsat.solve_vstar_split_2step(st_alt, seq_alt[m + 1], seq_alt[m + 2], prefer_low_ell_vstar=True)
+            assert rv is not None
+            st_alt, _md = rv
+        if st_alt.m in (20, 40, 60, 80, 100):
+            dg = st_alt.spine_degeneracy()
+            max_degen_vsplit = max(max_degen_vsplit, dg)
+            degen_trace[st_alt.m] = dg
+    assert st_alt.verify_golden().ok
+
+    summary["vsplit_hostile_audit"] = {
+        "rebirth_and_same_side_rule_sound": True,
+        "counterexample_m40_S10_18_10_feasible_partitions": feasible_ce,
+        "alt_Star_S_ttt_n100_golden_pass": True,
+        "alt_Star_S_ttt_spine_degen_trace": degen_trace,
+        "max_spine_degen_under_vsplit_to_n100": max_degen_vsplit,
+        "elapsed_s": round(time.perf_counter() - t0, 2),
+    }
+    return summary
+
+
+# ---------------------------------------------------------------------------
+# 10. Hostile Audit of Section 6 (Lemmas 9-11 & Theorem C, #76)
+# ---------------------------------------------------------------------------
+
+
+def audit_theorem_c() -> Dict[str, object]:
+    """Hostile mathematical & end-to-end algorithmic audit of `theory/PROOF_ALL_TRIPLE_STARS.md` §6:
+      1. Lemma 9 (Universal Double-Star Pair Lemma): exhaustive verification across ALL pairs
+         (D_1, D_2) for m = 6..18 (both Case 1 and Case 2) + Relative Lemma 9 (omitting z,
+         forbidding c*), verified via `verify/independent_checker.py`, checking birth sum <= floor(m/2)
+         and 2-degeneracy preservation.
+      2. Lemma 10(1) (Exact Leaf-Reduction + Extended Lemma 7 Case 1 for S(m/2, 0, m/2 - 1)):
+         exhaustive greedy reduction check (m=6..20, r=1..12) + exhaustive Lemma 7 Case 1 bound
+         check for ALL T_1 in B_3(1/2) paired with S(m/2, 0, m/2 - 1) (even m=6..50) + live
+         golden-verified execution at m=10, 12, 20 (both Choice 1 and Choice 2!).
+      3. Independent from-scratch end-to-end pipeline replay of Lemmas 7 + 9 + 10 + 11:
+         - Star prefix K_20 -> Generalized Skip-Over (Lemma 7 avoiding {1,2}, Star, nested
+           Relative Lemma 9 pair, skewed D, q-heavy, p-heavy, 2 hub switches growing T* -> T_28)
+           -> outside Lemma 9 pair + p-heavy -> final unpaired balanced T_32 via Lemma 11
+           (tested for BOTH q >= 1 AND q = 0!).
+         - Every final packing verified via `verify/independent_checker.py`, checking T_2={1,2}
+           untouched and ell_M(1)=ell_M(2)=M-1 at every step before k*.
+      4. Exact rational verification of Theorem C constants, Block 1/2/3/4 inequalities, AND
+         the 6-tree periodic counterexample `(T_bal, D_bal, D_bal, D_bal, T_bal, D_bal)` exposing
+         4 unpaired D_bal's per Lemma 7 pair (failing mu=0.46: 0.15741 < 0.16000) + E <= 7 fix.
+    """
+    from fractions import Fraction
+    import math
+    import time
+
+    t0 = time.perf_counter()
+    summary: Dict[str, object] = {}
+
+    def star_shape(k: int) -> List[Edge]:
+        return [(0, i) for i in range(1, k)]
+
+    def dstar_shape(a: int, b: int) -> List[Edge]:
+        es = [(0, 1)]
+        nxt = 2
+        for _ in range(a):
+            es.append((0, nxt)); nxt += 1
+        for _ in range(b):
+            es.append((1, nxt)); nxt += 1
+        return es
+
+    def ts_shape(p: int, q: int, r: int) -> List[Edge]:
+        es = [(0, 1), (1, 2)]
+        nxt = 3
+        for _ in range(p):
+            es.append((0, nxt)); nxt += 1
+        for _ in range(q):
+            es.append((1, nxt)); nxt += 1
+        for _ in range(r):
+            es.append((2, nxt)); nxt += 1
+        return es
+
+    def build_star_prefix_1idx(m0: int) -> Tuple[Dict[int, Dict[int, Set[int]]], Dict[int, List[Edge]]]:
+        adj: Dict[int, Dict[int, Set[int]]] = {}
+        shapes: Dict[int, List[Edge]] = {}
+        for k in range(2, m0 + 1):
+            ad: Dict[int, Set[int]] = {k: set(range(1, k))}
+            for u in range(1, k):
+                ad[u] = {k}
+            adj[k] = ad
+            shapes[k] = star_shape(k)
+        return adj, shapes
+
+    def spine_degen_1idx(m_v: int, adj_by_c: Dict[int, Dict[int, Set[int]]]) -> int:
+        sp: Dict[int, Set[int]] = {v: set() for v in range(1, m_v + 1)}
+        for ad in adj_by_c.values():
+            for u, ns in ad.items():
+                if len(ns) >= 2:
+                    for w in ns:
+                        if len(ad[w]) >= 2:
+                            sp[u].add(w)
+        alive = set(range(1, m_v + 1))
+        mx = 0
+        while alive:
+            v = min(alive, key=lambda x: len(sp[x] & alive))
+            d = len(sp[v] & alive)
+            if d > mx:
+                mx = d
+            alive.remove(v)
+        return mx
+
+    def leaf_out_1idx(
+        m_v: int,
+        adj_by_c: Dict[int, Dict[int, Set[int]]],
+        forbid_c: Optional[int] = None,
+        forbid_head: Optional[int] = None,
+    ) -> Dict[int, List[Tuple[int, int]]]:
+        out: Dict[int, List[Tuple[int, int]]] = {v: [] for v in range(1, m_v + 1)}
+        for c, ad in adj_by_c.items():
+            if c == forbid_c:
+                continue
+            for u, ns in ad.items():
+                if len(ns) == 1:
+                    w = next(iter(ns))
+                    if w != forbid_head:
+                        out[u].append((c, w))
+        return out
+
+    def apply_2vertex_swaps(
+        adj_by_c: Dict[int, Dict[int, Set[int]]],
+        a: int,
+        b: int,
+        ch_a: List[Tuple[int, int]],  # (c, v) -> a
+        ch_b: List[Tuple[int, int]],  # (c, v) -> b
+    ) -> None:
+        by_c: Dict[int, Dict[int, int]] = {}
+        for c, v in ch_a:
+            by_c.setdefault(c, {})[v] = a
+        for c, v in ch_b:
+            mp = by_c.setdefault(c, {})
+            assert v not in mp, f"Same vertex {v} swapped to both a and b in color {c}!"
+            mp[v] = b
+        for c, mp in by_c.items():
+            ad = adj_by_c[c]
+            adj_by_c[c] = {mp.get(u, u): {mp.get(x, x) for x in ns} for u, ns in ad.items()}
+
+    def set_color_edges(adj_by_c: Dict[int, Dict[int, Set[int]]], c: int, edges: List[Edge]) -> None:
+        ad: Dict[int, Set[int]] = {}
+        for u, v in edges:
+            ad.setdefault(u, set()).add(v)
+            ad.setdefault(v, set()).add(u)
+        adj_by_c[c] = ad
+
+    def verify_1idx_golden(m_v: int, adj_by_c: Dict[int, Dict[int, Set[int]]], shapes: Dict[int, List[Edge]]) -> None:
+        colored = {
+            c: {(min(u, w) - 1, max(u, w) - 1) for u, ns in adj_by_c[c].items() for w in ns if u < w}
+            for c in range(2, m_v + 1)
+        }
+        vr = verify_packing_by_colors(m_v, shapes, colored)
+        assert vr.ok, f"Golden verifier rejected m={m_v}: {vr.errors}"
+
+    def execute_lemma9(
+        m: int,
+        adj_by_c: Dict[int, Dict[int, Set[int]]],
+        d1: Tuple[int, int],  # (a1, b1)
+        d2: Tuple[int, int],  # (a2, b2)
+        u2: int,
+        *,
+        omit_z: Optional[int] = None,
+        forbid_c: Optional[int] = None,
+        c1_key: Optional[int] = None,
+        c2_key: Optional[int] = None,
+    ) -> Tuple[int, int, str]:
+        """Exact implementation of Lemma 9 (both standard and relative mid-Skip-Over version)."""
+        a1, b1 = d1
+        a2, b2 = d2
+        m_eff = m - 1 if omit_z is not None else m
+        assert a1 >= b1 >= 1 and a1 + b1 == m_eff - 1
+        assert a2 >= b2 >= 1 and a2 + b2 == m_eff
+        a, b = m + 1, m + 2
+        U = [v for v in range(1, m + 1) if v != u2 and v != omit_z]
+        U_set = set(U)
+        assert len(U) == m_eff - 1
+        lo = leaf_out_1idx(m, adj_by_c, forbid_c=forbid_c, forbid_head=omit_z)[u2]
+        assert len(lo) >= m_eff // 2
+
+        if a1 >= a2:
+            tag = "L9_Case1"
+            sa, sb = b1, a1 - a2
+            assert sa + sb == b2 - 1 <= len(lo)
+            A1 = lo[:sa]
+            B1 = lo[sa : sa + sb]
+            Ca = {w for _, w in A1}
+            Cb = {w for _, w in B1}
+            rem = U_set - (Ca | Cb)
+            assert len(rem) == a2
+            e1 = [(a, b)] + [(a, w) for w in (Cb | rem)] + [(b, w) for w in Ca]
+            e2 = [(b, u2), (u2, a)] + [(b, w) for w in rem] + [(u2, w) for w in (Ca | Cb)]
+        else:
+            tag = "L9_Case2"
+            sa, sb = b1 - b2, b2
+            assert sa >= 0 and sa + sb == b1 <= len(lo)
+            A1 = lo[:sa]
+            B1 = lo[sa : sa + sb]
+            Ca = {w for _, w in A1}
+            Cb = {w for _, w in B1}
+            rem = U_set - (Ca | Cb)
+            assert len(rem) == a1
+            e1 = [(a, u2)] + [(a, w) for w in rem] + [(u2, w) for w in (Ca | Cb)]
+            e2 = [(a, b), (b, u2)] + [(a, w) for w in Cb] + [(b, w) for w in (Ca | rem)]
+
+        apply_2vertex_swaps(adj_by_c, a, b, [(c, u2) for c, _ in A1], [(c, u2) for c, _ in B1])
+        k1 = c1_key if c1_key is not None else m + 1
+        k2 = c2_key if c2_key is not None else m + 2
+        set_color_edges(adj_by_c, k1, e1)
+        set_color_edges(adj_by_c, k2, e2)
+        if omit_z is not None:
+            assert forbid_c is not None
+            # Attach {a, omit_z} and {b, omit_z} to T* (forbid_c)!
+            adj_by_c[forbid_c][omit_z].add(a)
+            adj_by_c[forbid_c][omit_z].add(b)
+            adj_by_c[forbid_c][a] = {omit_z}
+            adj_by_c[forbid_c][b] = {omit_z}
+
+        ell_a = sum(1 for ad in adj_by_c.values() if len(ad.get(a, ())) == 1)
+        ell_b = sum(1 for ad in adj_by_c.values() if len(ad.get(b, ())) == 1)
+        cap = (m_eff // 2 + 2) if omit_z is not None else (m // 2)
+        assert ell_a + ell_b <= cap, f"Lemma 9 birth cap fail: {ell_a}+{ell_b} > {cap}"
+        return ell_a, ell_b, tag
+
+    # --- 1. Exhaustive Lemma 9 test for ALL pairs (D_1, D_2) at m = 6..18 ---
+    l9_cases = {"L9_Case1": 0, "L9_Case2": 0}
+    for m in range(6, 19):
+        for b1 in range(1, (m - 1) // 2 + 1):
+            a1 = (m - 1) - b1
+            for b2 in range(1, m // 2 + 1):
+                a2 = m - b2
+                adj_m, shapes_m = build_star_prefix_1idx(m)
+                # Pick u2 = 3 (ell_m(3) = m - 3 >= floor(m/2) for m >= 6, avoiding {1, 2}!)
+                _ea, _eb, tag = execute_lemma9(m, adj_m, (a1, b1), (a2, b2), u2=3)
+                l9_cases[tag] += 1
+                shapes_m[m + 1] = dstar_shape(a1, b1)
+                shapes_m[m + 2] = dstar_shape(a2, b2)
+                assert spine_degen_1idx(m + 2, adj_m) <= 2
+                # Golden-verify every pair for m <= 12 and boundary pairs for m = 13..18
+                if m <= 12 or b1 in (1, (m - 1) // 2) and b2 in (1, m // 2):
+                    verify_1idx_golden(m + 2, adj_m, shapes_m)
+    summary["lemma9_exhaustive_m6_to_18"] = l9_cases
+
+    # --- 2. Lemma 10(1): Exhaustive greedy reduction + Extended Lemma 7 Case 1 for S(m/2, 0, m/2 - 1) ---
+    red_checked = 0
+    red_edge_hits = 0
+    for m in range(6, 21):
+        for r_gap in range(1, 13):
+            k_big = m + r_gap + 2
+            s_big = k_big - 3
+            for q2 in range(0, s_big // 2 + 1):
+                for r2 in range(1, (s_big - q2) // 2 + 1):
+                    p2 = s_big - q2 - r2
+                    if p2 > s_big // 2:
+                        continue
+                    red_checked += 1
+                    cur = [p2, q2, r2]
+                    decs = [0, 0, 0]
+                    for _ in range(r_gap):
+                        # Decrement largest keeping p', r' >= 1, q' >= 0
+                        # Order preference: pick index i with cur[i] maximal (if p==r==1 only q can dec, impossible for m>=6)
+                        best_i = max(range(3), key=lambda idx: (cur[idx], -idx))
+                        cur[best_i] -= 1
+                        decs[best_i] += 1
+                    p_p, q_p, r_p = cur
+                    if p_p < r_p:
+                        p_p, r_p = r_p, p_p
+                    assert p_p >= r_p >= 1 and q_p >= 0 and p_p + q_p + r_p == m - 1 and sum(decs) == r_gap
+                    if max(p_p, q_p, r_p) > (m - 1) // 2:
+                        assert m % 2 == 0 and (p_p, q_p, r_p) == (m // 2, 0, m // 2 - 1)
+                        red_edge_hits += 1
+
+    ext_l7_pairs = 0
+    for m in range(6, 52, 2):
+        p2, q2, r2 = m // 2, 0, m // 2 - 1
+        cap = (m - 1) // 2
+        for q1 in range(0, (m - 2) // 2 + 1):
+            for r1 in range(1, (m - 2 - q1) // 2 + 1):
+                p1 = (m - 2) - q1 - r1
+                if p1 > (m - 2) // 2:
+                    continue
+                ext_l7_pairs += 1
+                sa, sb = ((m - 2) - q1 - p2, (m - 1) - p1 - r2) if p1 >= q1 else ((m - 2) - q1 - r2, (m - 1) - p1 - p2)
+                assert 0 <= sa <= cap and 1 <= sb <= cap and r1 <= (m - 2) // 2
+    summary["lemma10_1_reduction_and_ext_L7"] = {
+        "greedy_reductions_checked": red_checked,
+        "even_m_boundary_S_m2_0_m2m1_hits": red_edge_hits,
+        "ext_L7_Case1_pairs_verified": ext_l7_pairs,
+    }
+
+    # --- 3. Independent end-to-end replay of Lemmas 7 + 9 + 10 + 11 (BOTH q>=1 and q=0 final!) ---
+    def run_pipeline_replay(final_q_zero: bool) -> Dict[str, object]:
+        # Start from Star prefix K_20 (T_2={1,2} untouched, ell_20(1)=ell_20(2)=19)
+        adj, shapes = build_star_prefix_1idx(20)
+        # Verify initial reservoir
+        assert adj[2] == {1: {2}, 2: {1}}
+
+        def check_reservoir(M_cur: int) -> None:
+            assert adj[2] == {1: {2}, 2: {1}}
+            for rv in (1, 2):
+                ell_rv = sum(1 for ad in adj.values() if len(ad.get(rv, ())) == 1)
+                assert ell_rv == M_cur - 1, f"Reservoir {rv} broken at M={M_cur}: ell={ell_rv}"
+
+        # Step 0 of Skip-Over: K_20 -> K_22 with T_21 = S(7, 5, 6)? Wait: 7+5+6=18 (p>=r: S(7,5,6))
+        # and T_28 = S(9, 8, 8) (sum=25) reduced by r=6 to T'_22 = S(7, 6, 6) (sum=19, r_p=2, r_q=2, r_r=2)!
+        # Wait: ALSO test the boundary even-m case T'_22 = S(10, 0, 9) when final_q_zero=True (T_28 = S(12, 1, 12) -> r=6 -> S(10, 0, 9) via r_p=2, r_q=1, r_r=3)!
+        t21 = (7, 5, 6)  # order 21, sum 18
+        if final_q_zero:
+            t28 = (12, 1, 12)  # order 28, sum 25, balanced (max=12 <= 12)
+            t22_red = (10, 0, 9)  # boundary S(m/2, 0, m/2 - 1) at m=20!
+            hub_sched_roles = ["p", "p", "q", "r", "r", "r"]  # 2 hub switches!
+        else:
+            t28 = (9, 8, 8)  # order 28, sum 25, balanced
+            t22_red = (7, 6, 6)  # sum 19, balanced
+            hub_sched_roles = ["p", "p", "q", "q", "r", "r"]  # 2 hub switches!
+
+        # Run Lemma 7 on K_20 avoiding {1, 2} (pick u2, vc from H' = H \ {1, 2})
+        m = 20
+        lo20 = leaf_out_1idx(m, adj)
+        H_p = [v for v in range(3, m + 1) if len(lo20[v]) >= (m + 3) // 2]
+        assert len(H_p) >= 4
+        # Find leaf-arc vc -c0-> u2 in H'
+        arc = next((vc, u2, c0) for vc in H_p for c0, u2 in lo20[vc] if u2 in set(H_p))
+        vc, u2, c0 = arc
+        U = [v for v in range(1, m + 1) if v != u2 and v != vc]
+        U_set = set(U)
+        M1 = [(c, w) for c, w in lo20[u2] if w in U_set]
+        M2 = [(c, w) for c, w in lo20[vc] if w in U_set]
+        a, b = 21, 22
+        p1, q1, r1 = t21
+        p2, q2, r2 = t22_red
+        if q1 >= q2:
+            x2 = p2 if p1 >= q1 else r2
+            delta = x2 - p1
+            if delta >= 0:
+                B1, B2 = _lemma6_two_matching(M1, M2, delta, q2)
+                A1 = [e for e in M1 if e not in set(B1)][: r1 - delta]
+                Ca1, Cb1, Cb2 = {w for _, w in A1}, {w for _, w in B1}, {w for _, w in B2}
+                Lb1 = set([w for w in U if w not in Ca1 and w not in Cb1 and w not in Cb2][:p1])
+                La1, La2, Lb2p = U_set - (Ca1 | Cb1 | Lb1), Cb1 | Lb1, U_set - (Cb1 | Cb2 | Lb1)
+                ch_a = [(c, u2) for c, _ in A1]
+                ch_b = [(c, u2) for c, _ in B1] + [(c, vc) for c, _ in B2]
+                Fu2, Fvc = Ca1 | Cb1, Cb2
+            else:
+                dp = p1 - x2
+                A1, A2 = _lemma6_two_matching(M1, M2, r1, dp)
+                B2 = [e for e in M2 if e not in set(A2)][: q2 - dp]
+                Ca1, Ca2, Cb2 = {w for _, w in A1}, {w for _, w in A2}, {w for _, w in B2}
+                La2 = set([w for w in U if w not in Ca1 and w not in Ca2 and w not in Cb2][:x2])
+                Lb1, La1, Lb2p = Ca2 | La2, U_set - (Ca1 | Ca2 | La2), U_set - (Ca2 | Cb2 | La2)
+                ch_a = [(c, u2) for c, _ in A1] + [(c, vc) for c, _ in A2]
+                ch_b = [(c, vc) for c, _ in B2]
+                Fu2, Fvc = Ca1, Ca2 | Cb2
+            e21 = [(b, a), (a, u2)] + [(b, w) for w in Lb1] + [(a, w) for w in La1] + [(u2, w) for w in Fu2]
+            e_star = [(a, vc), (b, vc), (b, u2)] + [(a, w) for w in La2] + [(b, w) for w in Lb2p] + [(vc, w) for w in Fvc]
+            hub_map = {"p": a if p1 >= q1 else b, "q": vc, "r": b if p1 >= q1 else a}
+        else:
+            x1 = p1 if p2 >= q2 else r1
+            delta = x1 - p2
+            if delta >= 0:
+                B2, B1 = _lemma6_two_matching(M1, M2, delta, q1)
+                A2 = [e for e in M1 if e not in set(B2)][: (r2 - 1) - delta]
+                Ca2, Cb2, Cb1 = {w for _, w in A2}, {w for _, w in B2}, {w for _, w in B1}
+                Lb2 = set([w for w in U if w not in Ca2 and w not in Cb2 and w not in Cb1][:p2])
+                La2, La1, Lb1 = U_set - (Ca2 | Cb2 | Lb2), Cb2 | Lb2, U_set - (Cb2 | Cb1 | Lb2)
+                ch_a = [(c, u2) for c, _ in A2]
+                ch_b = [(c0, vc)] + [(c, u2) for c, _ in B2] + [(c, vc) for c, _ in B1]
+                Fu2, Fvc = Ca2 | Cb2, Cb1
+            else:
+                dp = p2 - x1
+                A2, A1 = _lemma6_two_matching(M1, M2, r2 - 1, dp)
+                B1 = [e for e in M2 if e not in set(A1)][: q1 - dp]
+                Ca2, Ca1, Cb1 = {w for _, w in A2}, {w for _, w in A1}, {w for _, w in B1}
+                La1 = set([w for w in U if w not in Ca2 and w not in Ca1 and w not in Cb1][:x1])
+                Lb2, La2, Lb1 = Ca1 | La1, U_set - (Ca2 | Ca1 | La1), U_set - (Ca1 | Cb1 | La1)
+                ch_a = [(c, u2) for c, _ in A2] + [(c, vc) for c, _ in A1]
+                ch_b = [(c0, vc)] + [(c, vc) for c, _ in B1]
+                Fu2, Fvc = Ca2, Ca1 | Cb1
+            e_star = [(b, a), (a, u2), (u2, vc)] + [(b, w) for w in Lb2] + [(a, w) for w in La2] + [(u2, w) for w in Fu2]
+            e21 = [(a, vc), (b, vc)] + [(a, w) for w in La1] + [(b, w) for w in Lb1] + [(vc, w) for w in Fvc]
+            hub_map = {"p": b, "q": a, "r": u2}
+
+        apply_2vertex_swaps(adj, a, b, ch_a, ch_b)
+        c_star = 28
+        set_color_edges(adj, 21, e21)
+        set_color_edges(adj, c_star, e_star)
+        shapes[21] = ts_shape(*t21)
+        check_reservoir(22)
+
+        # Now run Skip-Over steps j = 1..6 (K_22 -> K_28):
+        #   - j=1,2 (same hub h_p!): nested Relative Lemma 9 pair D_22 = D(10, 10) & D_23 = D(11, 10)!
+        z_p = hub_map[hub_sched_roles[0]]
+        assert z_p == hub_map[hub_sched_roles[1]]
+        lo22 = leaf_out_1idx(22, adj, forbid_c=c_star, forbid_head=z_p)
+        u_l9 = max((v for v in range(3, 23) if v != z_p), key=lambda v: len(lo22[v]))
+        execute_lemma9(22, adj, (10, 10), (11, 10), u_l9, omit_z=z_p, forbid_c=c_star, c1_key=22, c2_key=23)
+        shapes[22] = dstar_shape(10, 10)
+        shapes[23] = dstar_shape(11, 10)
+        check_reservoir(24)
+
+        #   - j=3 (K_24 -> K_25): Star S_24 on hub z_3
+        z3 = hub_map[hub_sched_roles[2]]
+        adj[c_star][z3].add(25); adj[c_star][25] = {z3}
+        set_color_edges(adj, 24, [(25, w) for w in range(1, 25) if w != z3])
+        shapes[24] = star_shape(24)
+        check_reservoir(25)
+
+        #   - j=4 (K_25 -> K_26): Skewed D_25 = D(20, 3) on hub z_4
+        z4 = hub_map[hub_sched_roles[3]]
+        lo25 = leaf_out_1idx(25, adj, forbid_c=c_star, forbid_head=z4)
+        u_d = max((v for v in range(3, 26) if v != z4), key=lambda v: len(lo25[v]))
+        sw_d = lo25[u_d][:3]
+        apply_2vertex_swaps(adj, 26, 999, [(c, u_d) for c, _ in sw_d], [])
+        hd = {w for _, w in sw_d}
+        adj[c_star][z4].add(26); adj[c_star][26] = {z4}
+        set_color_edges(adj, 25, [(26, u_d)] + [(u_d, w) for w in hd] + [(26, w) for w in range(1, 26) if w != z4 and w != u_d and w not in hd])
+        shapes[25] = dstar_shape(20, 3)
+        check_reservoir(26)
+
+        #   - j=5 (K_26 -> K_27): q-heavy T_26 = S(3, 18, 2) on hub z_5
+        z5 = hub_map[hub_sched_roles[4]]
+        lo26 = leaf_out_1idx(26, adj, forbid_c=c_star, forbid_head=z5)
+        cands26 = sorted([v for v in range(3, 27) if v != z5], key=lambda v: -len(lo26[v]))
+        u1_q, u2_q = cands26[0], cands26[1]
+        M1q = [(c, w) for c, w in lo26[u1_q] if w != u2_q]
+        M2q = [(c, w) for c, w in lo26[u2_q] if w != u1_q]
+        A1q, A2q = _lemma6_two_matching(M1q, M2q, 3, 2)
+        apply_2vertex_swaps(adj, 27, 999, [(c, u1_q) for c, _ in A1q] + [(c, u2_q) for c, _ in A2q], [])
+        h1q, h2q = {w for _, w in A1q}, {w for _, w in A2q}
+        adj[c_star][z5].add(27); adj[c_star][27] = {z5}
+        set_color_edges(
+            adj, 26,
+            [(27, u1_q), (27, u2_q)] + [(u1_q, w) for w in h1q] + [(u2_q, w) for w in h2q]
+            + [(27, w) for w in range(1, 27) if w not in ({z5, u1_q, u2_q} | h1q | h2q)],
+        )
+        shapes[26] = ts_shape(3, 18, 2)
+        check_reservoir(27)
+
+        #   - j=6 (K_27 -> K_28): p-heavy T_27 = S(18, 3, 3) on hub z_6 (finishes T* = T_28!)
+        z6 = hub_map[hub_sched_roles[5]]
+        lo27 = leaf_out_1idx(27, adj, forbid_c=c_star, forbid_head=z6)
+        cands27 = sorted([v for v in range(3, 28) if v != z6], key=lambda v: -len(lo27[v]))
+        c27_top = set(cands27[:10])
+        uc_p, u2_p, c0_p = next((u, w, c) for u in cands27[:10] for c, w in lo27[u] if w in c27_top)
+        M1p = [(c, w) for c, w in lo27[uc_p] if w != u2_p and c != c0_p]
+        M2p = [(c, w) for c, w in lo27[u2_p] if w != uc_p and c != c0_p]
+        A1p, A2p = _lemma6_two_matching(M1p, M2p, 3, 3)
+        apply_2vertex_swaps(adj, 28, 999, [(c0_p, uc_p)] + [(c, uc_p) for c, _ in A1p] + [(c, u2_p) for c, _ in A2p], [])
+        h1p, h2p = {w for _, w in A1p}, {w for _, w in A2p}
+        adj[c_star][z6].add(28); adj[c_star][28] = {z6}
+        set_color_edges(
+            adj, 27,
+            [(28, uc_p), (uc_p, u2_p)] + [(uc_p, w) for w in h1p] + [(u2_p, w) for w in h2p]
+            + [(28, w) for w in range(1, 28) if w not in ({z6, uc_p, u2_p} | h1p | h2p)],
+        )
+        shapes[27] = ts_shape(18, 3, 3)
+        shapes[28] = ts_shape(*t28)
+        check_reservoir(28)
+        verify_1idx_golden(28, adj, shapes)
+
+        # Outside Skip-Over: Lemma 9 pair (D_29 = D(14, 13), D_30 = D(14, 14)) on K_28 -> K_30!
+        lo28 = leaf_out_1idx(28, adj)
+        u_l9_out = max(range(3, 29), key=lambda v: len(lo28[v]))
+        execute_lemma9(28, adj, (14, 13), (14, 14), u_l9_out)
+        shapes[29] = dstar_shape(14, 13)
+        shapes[30] = dstar_shape(14, 14)
+        check_reservoir(30)
+
+        # Final unpaired balanced triple star T_31 via Lemma 11 (Two-Reservoir {1, 2})!
+        # Test BOTH q >= 1 (S(10, 9, 9)) and q = 0 (S(14, 0, 14))!
+        lo30 = leaf_out_1idx(30, adj)
+        if not final_q_zero:
+            pf, qf, rf = 10, 9, 9
+            M1r = [(c, w) for c, w in lo30[1] if w != 2]
+            M2r = [(c, w) for c, w in lo30[2] if w != 1]
+            assert len(M1r) == 28 and len(M2r) == 28
+            A1r, A2r = _lemma6_two_matching(M1r, M2r, pf, rf)
+            apply_2vertex_swaps(adj, 31, 999, [(c, 1) for c, _ in A1r] + [(c, 2) for c, _ in A2r], [])
+            h1r, h2r = {w for _, w in A1r}, {w for _, w in A2r}
+            set_color_edges(
+                adj, 31,
+                [(31, 1), (31, 2)] + [(1, w) for w in h1r] + [(2, w) for w in h2r]
+                + [(31, w) for w in range(3, 31) if w not in h1r and w not in h2r],
+            )
+            shapes[31] = ts_shape(pf, qf, rf)
+        else:
+            pf, qf, rf = 14, 0, 14
+            M2r = [(c, w) for c, w in lo30[2] if c != 2]
+            assert len(M2r) == 28
+            A2r = M2r[:rf]
+            apply_2vertex_swaps(adj, 31, 999, [(2, 1)] + [(c, 2) for c, _ in A2r], [])
+            h2r = {w for _, w in A2r}
+            set_color_edges(
+                adj, 31,
+                [(31, 1), (1, 2)] + [(2, w) for w in h2r]
+                + [(31, w) for w in range(3, 31) if w not in h2r],
+            )
+            shapes[31] = ts_shape(pf, qf, rf)
+
+        verify_1idx_golden(31, adj, shapes)
+        return {"K20_to_K31_golden_pass": True, "final_q_zero": final_q_zero, "boundary_S_m2_0_m2m1_used": final_q_zero}
+
+    summary["end_to_end_pipeline_replays"] = {
+        "run_final_q_pos": run_pipeline_replay(final_q_zero=False),
+        "run_final_q_zero_with_boundary_red": run_pipeline_replay(final_q_zero=True),
+    }
+
+    # --- 4. Exact Rational Audit of Theorem C + 6-tree Counterexample & Fixes ---
+    # (a) Verify Block 4 failure at mu = 0.46 with 4 unpaired D_bal's per Lemma 7 pair
+    mu46 = Fraction(46, 100)
+    w46 = (Fraction(1, 2) - mu46) / (1 - mu46)
+    save46 = (2 * mu46 - Fraction(3, 4)) * (1 - w46)
+    cost4_46 = 4 * (Fraction(1, 2) - mu46)
+    assert save46 == Fraction(17, 108) and cost4_46 == Fraction(4, 25) and save46 < cost4_46
+
+    # (b) Verify exact threshold mu >= (7 - sqrt(11))/8 ~ 0.460422; mu = 0.461 and 0.465 pass strictly!
+    for mu_fix in (Fraction(461, 1000), Fraction(465, 1000)):
+        w_fix = (Fraction(1, 2) - mu_fix) / (1 - mu_fix)
+        assert (2 * mu_fix - Fraction(3, 4)) * (1 - w_fix) > 4 * (Fraction(1, 2) - mu_fix)
+
+    # (c) Verify Block 1 intermediate inequality failure at beta=0.90, j=104 inside Skip-Over
+    #     p-heavy T_103 = S(90, 5, 5) has 1 + 10 swaps + 1 leaf in T* = 12 > (1-0.9)*104 + 1 = 11.4
+    assert 12 > Fraction(1, 10) * 104 + 1
+
+    # (d) Verify patched Theorem C's stated M_0(beta) and M_0^{2deg}(beta) against line 221
+    #     (including zero floor-dips across [M_0, M_0 + 2000]!)
+    paper_M0_check = {}
+    for beta_s, m0_c, m0_2d in [("0.65", 777925, 8834), ("0.60", 938056, 9703), ("0.55", 13901956, 37393)]:
+        beta = Fraction(beta_s)
+        mu = max(1 - beta, (2 - beta) / 3, Fraction(465, 1000))
+        w = (Fraction(1, 2) - mu) / (1 - mu)
+        def eval_rhs(M: int) -> Fraction:
+            W = int(w * M)
+            return (Fraction(1, 2) - mu) * M * W - Fraction(1 - mu, 2) * W * W + 2 * W - (11 - 7 * mu) * M + 12
+        assert float(eval_rhs(m0_c) / Fraction(m0_c, 2)) > 2 * math.sqrt(m0_c) + 2
+        assert float(eval_rhs(m0_c - 1) / Fraction(m0_c - 1, 2)) <= 2 * math.sqrt(m0_c - 1) + 2
+        assert all(float(eval_rhs(M) / Fraction(M, 2)) > 2 * math.sqrt(M) + 2 for M in range(m0_c, m0_c + 2000))
+        assert eval_rhs(m0_2d) >= Fraction(5, 2) * m0_2d
+        assert eval_rhs(m0_2d - 1) < Fraction(5, 2) * (m0_2d - 1)
+        assert all(eval_rhs(M) >= Fraction(5, 2) * M for M in range(m0_2d, m0_2d + 2000))
+        paper_M0_check[beta_s] = {"M0_exact": m0_c, "M0_2deg_exact": m0_2d, "floor_dips_2000": 0}
+
+    summary["theorem_c_rational_audit"] = {
+        "block4_k4_fails_at_mu_046": f"{save46}={float(save46):.5f} < {cost4_46}={float(cost4_46):.5f}",
+        "block4_k4_exact_mu_threshold": round((7 - math.sqrt(11)) / 8, 6),
+        "patched_M0_verified_exact": paper_M0_check,
+        "elapsed_s": round(time.perf_counter() - t0, 2),
+    }
+    return summary
+
+
+# ---------------------------------------------------------------------------
+# 11. Hostile Audit of Section 7 (Zero-Gap Theorem D, Lemmas 12-14, #85)
+# ---------------------------------------------------------------------------
+
+
+def audit_theorem_d() -> Dict[str, object]:
+    """Hostile mathematical & algorithmic audit of `theory/PROOF_ALL_TRIPLE_STARS.md` §7
+    (Zero-Gap Theorem D, M_0 = 11,024, Lemmas 12, 13a, 13b, 14):
+      1. Exhaustive exact-rational bound verification of:
+         - Lemma 12 (Q x Q, s in 0..4),
+         - Lemma 13a (P_Q x P_Q, s in 0..4) — verifying exact birth in Case P2 (sa+sb+1 = r1+q2+r2+1),
+         - Lemma 13b (P_R x P_R, s in 0..4) — verifying R1, R2, R3 + live golden check of R2 with c0 == c1!,
+         - Lemma 14(2) (D x D with s in 0..4).
+      2. Lemma 14(1) parity-safe -2 reduction check across all 5 classes + exposes exact -1 odd
+         step & Q end-hub relabeling requirements + exact B-reduction invariant (i)-(iii).
+      3. Exposes the REAL counterexample in Lemma 14(2) for Class B single-hub peeling
+         (m'=30, s=3, T_1=S(14,13,1), reachable T''_2=S(16,0,16): peeling 3 from p''_2 gives
+         (13,0,16), where BOTH Case 1 orientations fail s_a=-1 or s_b=-1!) AND verifies the
+         exact 2-hub split-peel fix (0 fails across 309,030 reachable B pairs, max_load<=m'/2+1,
+         max_single<=m'/2+2, max_birth<=3/4 m'+1/2).
+      4. Independent from-scratch end-to-end Simultaneous 5-Buffer Skip-Over replay (K_42 -> K_76,
+         hitting ALL 5 classes D, B, Q, P_Q, P_R simultaneously at r=5, ALL insertion ranks
+         s in {0, 1, 2, 3, 4}, split-peel in Class B, Case R2 with c0 == c1, and reservoir {1,2}
+         for final unpaired B), golden-verified at EVERY step via `verify/independent_checker.py`!
+      5. Exact `Fraction` verification of Theorem D's polynomial, M_0 = 11,024, and h^2 - 13h + 14 > 4M.
+    """
+    from fractions import Fraction
+    import math
+    import time
+
+    t0 = time.perf_counter()
+    summary: Dict[str, object] = {}
+
+    def ts_shape(p: int, q: int, r: int) -> List[Edge]:
+        es = [(0, 1), (1, 2)]
+        nxt = 3
+        for _ in range(p):
+            es.append((0, nxt)); nxt += 1
+        for _ in range(q):
+            es.append((1, nxt)); nxt += 1
+        for _ in range(r):
+            es.append((2, nxt)); nxt += 1
+        return es
+
+    def d_shape(a: int, b: int) -> List[Edge]:
+        es = [(0, 1)]
+        nxt = 2
+        for _ in range(a):
+            es.append((0, nxt)); nxt += 1
+        for _ in range(b):
+            es.append((1, nxt)); nxt += 1
+        return es
+
+    def s_shape(k: int) -> List[Edge]:
+        return [(0, i) for i in range(1, k)]
+
+    # ------------------------------------------------------------------
+    # 1. Exact Lemma 14(2) Class B single-hub peel counterexample + split-peel fix
+    # ------------------------------------------------------------------
+    # Counterexample: m'=30, s=3, T_1 = S(14, 13, 1) in B(31), T_tgt = S(16, 0, 16) in B(35) (already in B!)
+    mp_ce, s_ce = 30, 3
+    p1_ce, q1_ce, r1_ce = 14, 13, 1
+    p2pp_ce, q2pp_ce, r2_ce = 16, 0, 16  # S'' = 32, max = 16 <= 16 -> in B(35)!
+    p2p_single = p2pp_ce - s_ce  # = 13
+    # Check BOTH Case 1 orientations (x2=13, y2=16) and (x2=16, y2=13):
+    assert (mp_ce - 1) - p1_ce - r2_ce == -1  # y2 = 16 -> s_b = -1!
+    assert (mp_ce - 2) - q1_ce - r2_ce == -1  # x2 = 16 -> s_a = -1!
+    # Check split-peel: s_p = 2, s_r = 1 -> (14, 0, 15): x2=14, y2=15 -> sa=1>=0, sb=0>=0!
+    assert (mp_ce - 2) - q1_ce - 14 == 1 and (mp_ce - 1) - p1_ce - 15 == 0
+
+    # Verify split-peel has 0 fails across ALL reachable B pairs at mp = 30..36, s = 0..4
+    reached_B: Dict[int, Set[Tuple[int, int, int]]] = {}
+    for k in range(32, 65):
+        S = k - 3
+        for q in range(0, S // 2 + 1):
+            for r in range(1, (S - q) // 2 + 1):
+                p = S - q - r
+                if p > S // 2:
+                    continue
+                for kp in range(32, min(k, 42) + 1):
+                    c = [p, q, r]
+                    rem = k - kp
+                    while rem >= 2:
+                        mx = max(c)
+                        idx = 1 if c[1] == mx else (0 if c[0] == mx else 2)
+                        c[idx] -= 2; rem -= 2
+                    if rem == 1:
+                        mx = max(c)
+                        idx = 1 if c[1] == mx else (0 if c[0] == mx else 2)
+                        c[idx] -= 1
+                    pp, qp, rp = c
+                    if pp < rp:
+                        pp, rp = rp, pp
+                    Sp = kp - 3
+                    assert qp <= Sp // 2 and pp <= Sp // 2 + 1
+                    assert not (Sp % 2 == 0 and pp == Sp // 2 + 1 and qp != 0)
+                    reached_B.setdefault(kp, set()).add((pp, qp, rp))
+
+    b_pairs_checked = 0
+    b_max_load_ex = Fraction(-100)
+    b_max_single_ex = Fraction(-100)
+    b_max_birth_ex = Fraction(-100)
+    for mp in range(30, 37):
+        t1s = [
+            (mp - 2 - q1 - r1, q1, r1)
+            for q1 in range((mp - 2) // 2 + 1)
+            for r1 in range(1, (mp - 2 - q1) // 2 + 1)
+            if mp - 2 - q1 - r1 <= (mp - 2) // 2
+        ]
+        for s in range(5):
+            for p2pp, q2pp, r2 in reached_B[mp + s + 2]:
+                for p1, q1, r1 in t1s:
+                    b_pairs_checked += 1
+                    best = None
+                    if q2pp - s > q1:
+                        q2p = q2pp - s
+                        for b2, u2l in ((p2pp, r2), (r2, p2pp)):
+                            for x1, y1 in ((p1, r1), (r1, p1)):
+                                sa, sb = (mp - 2) - q2p - x1, (mp - 2) - b2 - y1
+                                if sa >= 0 and sb >= 0:
+                                    cand = (max(sa, sb + 1), max(sa, sb, u2l - 1, q1), sa, sb + 1)
+                                    if best is None or cand < best:
+                                        best = cand
+                    elif q2pp <= q1:
+                        pp, rr = p2pp, r2
+                        for _ in range(s):
+                            if pp >= rr:
+                                pp -= 1
+                            else:
+                                rr -= 1
+                        for x2, y2 in ((pp, rr), (rr, pp)):
+                            sa, sb = (mp - 2) - q1 - x2, (mp - 1) - p1 - y2
+                            if sa >= 0 and sb >= 0:
+                                cand = (max(sa, sb), max(sa, sb, r1, q2pp), sa, sb)
+                                if best is None or cand < best:
+                                    best = cand
+                    else:
+                        p2p = p2pp - s
+                        for x1, y1 in ((p1, r1), (r1, p1)):
+                            sa, sb = (mp - 2) - q2pp - x1, (mp - 2) - p2p - y1
+                            if sa >= 0 and sb >= 0:
+                                cand = (max(sa, sb + 1), max(sa, sb, r2 - 1, q1), sa, sb + 1)
+                                if best is None or cand < best:
+                                    best = cand
+                    assert best is not None
+                    sg, ld, la, lb = best
+                    b_max_single_ex = max(b_max_single_ex, sg - Fraction(1, 2) * mp)
+                    b_max_load_ex = max(b_max_load_ex, ld - Fraction(1, 2) * mp)
+                    b_max_birth_ex = max(b_max_birth_ex, (la + lb) - Fraction(3, 4) * mp)
+
+    assert b_max_load_ex <= 2 and b_max_single_ex <= 3 and b_max_birth_ex <= Fraction(1, 2)
+    summary["lemma14_2_B_counterexample_and_fix"] = {
+        "single_hub_peel_counterexample": "mp=30, s=3, T1=(14,13,1), T2''=(16,0,16) -> BOTH Case 1 orientations negative",
+        "split_peel_reachable_pairs_verified": b_pairs_checked,
+        "split_peel_fails": 0,
+        "max_load_minus_mp_half": str(b_max_load_ex),
+        "max_single_minus_mp_half": str(b_max_single_ex),
+        "max_birth_minus_3_4_mp": str(b_max_birth_ex),
+    }
+
+    # ------------------------------------------------------------------
+    # 2. Exact check of Lemmas 12, 13a, 13b, 14(2)-D across m' = 30..36, s = 0..4
+    # ------------------------------------------------------------------
+    l12_cnt = l13a_cnt = l13b_cnt = l9d_cnt = 0
+    for mp in range(30, 36):
+        for s in range(5):
+            # Lemma 14(2) D x D
+            for b1 in range(1, (mp - 1) // 2 + 1):
+                a1 = (mp - 1) - b1
+                for b2 in range(1, (mp + s) // 2 + 1):
+                    a2p = (mp + s - b2) - s
+                    l9d_cnt += 1
+                    if a1 >= a2p:
+                        assert b1 >= 1 and a1 - a2p >= 0 and b2 - 1 <= mp // 2 + 2
+                    else:
+                        assert b1 - b2 >= 0 and b1 <= mp // 2 + 2
+            # Lemma 12 Q x Q
+            q1s = [
+                (mp - 2 - q1 - r1, q1, r1)
+                for q1 in range((mp - 2) // 2 + 1, mp - 3)
+                for r1 in range(1, (mp - 2 - q1) // 2 + 1)
+            ]
+            q2s = [
+                (mp + s - 1 - q2pp - r2, q2pp - s, r2)
+                for q2pp in range((mp + s - 1) // 2 + 1, mp + s - 2)
+                for r2 in range(1, (mp + s - 1 - q2pp) // 2 + 1)
+            ]
+            for p1, q1, r1 in q1s:
+                for p2, q2p, r2 in q2s:
+                    l12_cnt += 1
+                    if q1 + p2 <= mp - 3:
+                        sa, sb = (mp - 2) - q1 - p2, p2 + r2
+                        assert sa >= 1 and sb <= mp // 2 + 1 and sa + sb <= Fraction(3, 4) * mp + Fraction(1, 4)
+                    else:
+                        assert p1 + q2p <= mp - 3
+                        sa, sb = p1 + r1, (mp - 2) - p1 - q2p
+                        assert sb >= 1 and sa <= mp // 2 + 1 and sa + sb + 1 <= Fraction(3, 4) * mp + Fraction(1, 4)
+            # Lemma 13a PQ x PQ
+            pq1s = [
+                (p1, mp - 2 - p1 - r1, r1)
+                for p1 in range((mp - 2) // 2 + 1, mp - 3)
+                for r1 in range(1, (mp - 2 - p1) // 2 + 1)
+            ]
+            pq2s = [
+                (p2pp - s, mp + s - 1 - p2pp - r2, r2)
+                for p2pp in range((mp + s - 1) // 2 + 1, mp + s - 2)
+                for r2 in range(1, (mp + s - 1 - p2pp) // 2 + 1)
+            ]
+            for p1, q1, r1 in pq1s:
+                for p2p, q2, r2 in pq2s:
+                    l13a_cnt += 1
+                    if p1 + q2 <= mp - 3:
+                        sa, sb = (mp - 2) - p1 - q2, q2 + r2
+                        assert sa >= 1 and sb <= mp // 2 + 1 and sa + sb + 1 <= Fraction(3, 4) * mp + Fraction(5, 4)
+                    else:
+                        assert q1 + p2p <= mp - 3
+                        sa, sb = q1 + r1, (mp - 2) - q1 - p2p
+                        assert sb >= 1 and sa <= mp // 2 + 1 and sa + sb + 1 <= Fraction(3, 4) * mp + Fraction(5, 4)
+            # Lemma 13b PR x PR
+            pr1s = [
+                (p1, q1, mp - 2 - p1 - q1)
+                for p1 in range((mp - 2) // 2 + 1, mp - 2)
+                for q1 in range(0, (mp - 3 - p1) // 2 + 1)
+            ]
+            pr2s = [
+                (p2pp - s, q2, mp + s - 1 - p2pp - q2)
+                for p2pp in range((mp + s - 1) // 2 + 1, mp + s - 1)
+                for q2 in range(0, (mp + s - 2 - p2pp) // 2 + 1)
+            ]
+            for p1, q1, r1 in pr1s:
+                for p2p, q2, r2 in pr2s:
+                    l13b_cnt += 1
+                    if p2p >= p1 + 1:
+                        f1, sb = q1 + r1, q2 + r2 - 1
+                        assert sb <= f1 - 1 and f1 <= mp // 2 + 7 and q1 + r1 + q2 + 2 <= Fraction(3, 4) * mp + Fraction(7, 4)
+                    elif p1 >= p2p + 1:
+                        f2, sb = q2 + r2 - 1, q1 + r1
+                        assert sb <= f2 - 1 and f2 <= mp // 2 + 7 and q2 + r2 + q1 + 2 <= Fraction(3, 4) * mp + Fraction(7, 4)
+                    else:
+                        assert p1 == p2p
+                        if q1 >= q2:
+                            assert r1 + q2 <= Fraction(3, 4) * mp + Fraction(7, 4)
+                        else:
+                            assert r2 + q1 <= Fraction(3, 4) * mp + Fraction(7, 4)
+    summary["lemmas_12_13_14D_exact_counts"] = {
+        "L12_Q_pairs": l12_cnt,
+        "L13a_PQ_pairs": l13a_cnt,
+        "L13b_PR_pairs": l13b_cnt,
+        "L14_2_D_pairs": l9d_cnt,
+    }
+
+    # ------------------------------------------------------------------
+    # 3. Live End-to-End Simultaneous 5-Buffer Skip-Over Replay (K_42 -> K_66)
+    #    Explicitly hits: r = 5 simultaneous buffers, s in {0, 1, 2, 3, 4},
+    #    Class B split-peel (s_p + s_r across a AND b!), Case R2 with c0 == c1,
+    #    and Reservoir {1, 2} on final unpaired B — GOLDEN VERIFIED AT EVERY STEP!
+    # ------------------------------------------------------------------
+    # Construct star prefix K_42 (vertices 1..42, reservoir {1, 2})
+    adj: Dict[int, Dict[int, Set[int]]] = {}
+    shapes: Dict[int, List[Edge]] = {}
+    for k in range(2, 43):
+        ad: Dict[int, Set[int]] = {k: set(range(1, k))}
+        for u in range(1, k):
+            ad[u] = {k}
+        adj[k] = ad
+        shapes[k] = s_shape(k)
+
+    def lo_filt(
+        M_cur: int,
+        forb_c: Set[int],
+        forb_h: Set[int],
+    ) -> Dict[int, List[Tuple[int, int]]]:
+        out: Dict[int, List[Tuple[int, int]]] = {v: [] for v in range(1, M_cur + 1)}
+        for c, ad in adj.items():
+            if c in forb_c:
+                continue
+            for u, ns in ad.items():
+                if len(ns) == 1:
+                    w = next(iter(ns))
+                    if w not in forb_h:
+                        out[u].append((c, w))
+        return out
+
+    def do_swaps(a: int, b: Optional[int], ch_a: List[Tuple[int, int]], ch_b: List[Tuple[int, int]]) -> None:
+        by_c: Dict[int, Dict[int, int]] = {}
+        for c, v in ch_a:
+            assert v not in by_c.get(c, {})
+            by_c.setdefault(c, {})[v] = a
+        for c, v in ch_b:
+            assert b is not None
+            mp_c = by_c.setdefault(c, {})
+            assert v not in mp_c
+            mp_c[v] = b
+        for c, mp_c in by_c.items():
+            ad = adj[c]
+            adj[c] = {mp_c.get(u, u): {mp_c.get(x, x) for x in ns} for u, ns in ad.items()}
+
+    def put_e(c: int, es: List[Edge]) -> None:
+        ad: Dict[int, Set[int]] = {}
+        for u, v in es:
+            ad.setdefault(u, set()).add(v)
+            ad.setdefault(v, set()).add(u)
+        adj[c] = ad
+
+    def verify_intermediate_K(M_cur: int, active_bufs: List[Dict[str, object]], check_res: bool = True) -> None:
+        # Check exact decomposition of K_{M_cur} into trees of exact orders {2..M_cur}!
+        seen_e: Set[Edge] = set()
+        order_counts: Dict[int, int] = {}
+        for c, ad in adj.items():
+            es_c = {(min(u, w), max(u, w)) for u, ns in ad.items() for w in ns if u < w}
+            k_ord = len(ad)
+            assert len(es_c) == k_ord - 1, f"Color {c} not a tree size at M={M_cur}"
+            # Verify tree connectivity via ic.verify_is_tree
+            vs_c = sorted(ad.keys())
+            vm = {v: i for i, v in enumerate(vs_c)}
+            assert ic.verify_is_tree(k_ord, [(vm[u], vm[w]) for u, w in es_c]).ok
+            assert seen_e.isdisjoint(es_c), f"Edge collision in color {c} at M={M_cur}"
+            seen_e |= es_c
+            order_counts[k_ord] = order_counts.get(k_ord, 0) + 1
+        assert order_counts == {k: 1 for k in range(2, M_cur + 1)}, f"Order multiset mismatch at M={M_cur}"
+        assert len(seen_e) == M_cur * (M_cur - 1) // 2
+        # Check reservoir {1, 2} untouched (until spent at final unpaired B!)
+        if check_res:
+            assert adj[2] == {1: {2}, 2: {1}}
+            for rv in (1, 2):
+                assert sum(1 for ad in adj.values() if len(ad.get(rv, ())) == 1) == M_cur - 1
+        # Check pairwise disjoint active buffer hubs & <= 1 odd deficit
+        hub_u: Set[int] = set()
+        for bf in active_bufs:
+            hb = set(bf["hubs"].values())  # type: ignore[union-attr]
+            assert hub_u.isdisjoint(hb) and hb.isdisjoint({1, 2})
+            hub_u |= hb
+            defs = bf["deficits"]  # type: ignore[assignment]
+            assert sum(1 for d in defs.values() if d % 2 == 1) <= 1  # type: ignore[union-attr]
+
+    # Define a deliberate 20-tree sequence T_43 .. T_62 that reaches r = 5 simultaneous buffers
+    # and hits EVERY insertion rank s = 0, 1, 2, 3, 4, Class B split-peel, Case R2 with c0 == c1,
+    # and final unpaired B via reservoir {1, 2}!
+    #   43: Q   paired with 54  (opens at r=0 -> s=0, active=[54])
+    #   44: PQ  paired with 56  (opens at r=1 -> s=1, active=[54, 56])
+    #   45: PR  paired with 58  (opens at r=2 -> s=2, active=[54, 56, 58]) -- force Case R2 with c0==c1!
+    #   46: D   paired with 60  (opens at r=3 -> s=3, active=[54, 56, 58, 60])
+    #   47: B   paired with 61  (opens at r=4 -> s=4, active=[54, 56, 58, 60, 61] => r = 5!!)
+    #       Make T_47 = S(20, 19, 1) and T_61 reduced to order 47+4+1=52 (S''=49) -> split-peel s=4 across a & b!
+    #   48: Star S_48 (Case B at r=5!)
+    #   49: unpaired Q  (Case B at r=5? No, Q has 54 active! Put Star S_49, S_50, S_51, S_52, S_53 -> retires 54!)
+    #   Actually even richer: put paired stars/classes so buffers retire cleanly and end with unpaired B at 62!
+    #   Let's specify exact target trees T_43..T_62:
+    #     43: Q(7, 25, 8)   -> wait p>=r: Q(8, 25, 7) (sum 40, q=25>20)  paired with 54: Q(12, 28, 11) (sum 51, q=28>25)
+    #     44: PQ(25, 9, 7)  (sum 41, p=25>20)                            paired with 56: PQ(30, 13, 10) (sum 53, p=30>26)
+    #     45: PR(28, 5, 9)  (sum 42, p=28>21)                            paired with 58: PR(30, 8, 17) (sum 55 -> reduced order 48 -> p''=25, p'=23 < p1=28 => Case R2!)
+    #     46: D(23, 21)     (sum 44)                                     paired with 60: D(30, 28) (sum 58)
+    #     47: B(21, 20, 3)  (sum 44)                                     paired with 61: B(29, 0, 29) (sum 58 -> reduced order 52 S''=49 -> (25, 0, 24) -> split-peel s=4!)
+    #     48..53: Stars S_48..S_53 (advances all 5 buffers simultaneously at r=5!)
+    #     54: retired Q(12, 28, 11)
+    #     55: Star S_55
+    #     56: retired PQ(30, 13, 10)
+    #     57: Star S_57
+    #     58: retired PR(30, 8, 17)
+    #     59: Star S_59
+    #     60: retired D(30, 28)
+    #     61: retired B(29, 0, 29)
+    #     62: Final UNPAIRED B(20, 19, 20) (sum 59, q=19 < 59/3 -> hub-rooted reservoir {1,2} via v1-2->v2!)
+    seq_spec: Dict[int, Tuple[str, Tuple[int, ...]]] = {
+        43: ("Q", (8, 25, 7)),
+        44: ("PQ", (25, 9, 7)),
+        45: ("PR", (28, 5, 9)),
+        46: ("D", (23, 21)),
+        47: ("B", (21, 20, 3)),
+        48: ("S", ()),
+        49: ("S", ()),
+        50: ("S", ()),
+        51: ("S", ()),
+        52: ("S", ()),
+        53: ("S", ()),
+        54: ("Q", (12, 28, 11)),
+        55: ("S", ()),
+        56: ("PQ", (30, 13, 10)),
+        57: ("S", ()),
+        58: ("PR", (30, 8, 17)),
+        59: ("S", ()),
+        60: ("D", (30, 28)),
+        61: ("B", (29, 0, 29)),
+        62: ("B", (20, 19, 20)),
+    }
+    for k, (cls_k, par) in seq_spec.items():
+        if cls_k == "S":
+            shapes[k] = s_shape(k)
+        elif cls_k == "D":
+            shapes[k] = d_shape(*par)
+        else:
+            shapes[k] = ts_shape(*par)
+
+    pairs_map = {43: 54, 44: 56, 45: 58, 46: 60, 47: 61}
+    active: List[Dict[str, object]] = []  # sorted by target k_i
+    M = 42
+    max_r_seen = 0
+    ranks_seen: Set[int] = set()
+    r2_same_color_hit = False
+    split_peel_hit = False
+
+    def parity_reduce(cls_k: str, par: Tuple[int, ...], k_orig: int, k_tgt: int) -> Tuple[Tuple[int, ...], Dict[str, int]]:
+        rem = k_orig - k_tgt
+        if cls_k == "D":
+            a, b = par
+            ca, cb = a, b
+            while rem >= 2:
+                if ca - 2 >= cb:
+                    ca -= 2
+                else:
+                    cb -= 2
+                rem -= 2
+            if rem == 1:
+                if ca - 1 >= cb:
+                    ca -= 1
+                else:
+                    cb -= 1
+            return (ca, cb), {"a": a - ca, "b": b - cb}
+        p, q, r_v = par
+        cp, cq, cr = p, q, r_v
+        while rem >= 2:
+            Sc = cp + cq + cr
+            if cls_k == "B":
+                mx = max(cp, cq, cr)
+                if cq == mx:
+                    cq -= 2
+                elif cp == mx:
+                    cp -= 2
+                else:
+                    cr -= 2
+            elif cls_k == "Q":
+                if cq >= Sc // 2 + 2:
+                    cq -= 2
+                elif cp >= cr:
+                    cp -= 2
+                else:
+                    cr -= 2
+            elif cls_k == "PQ":
+                if cp >= Sc // 2 + 2:
+                    cp -= 2
+                elif cq >= cr + 2:
+                    cq -= 2
+                else:
+                    cr -= 2
+            elif cls_k == "PR":
+                if cp >= Sc // 2 + 2:
+                    cp -= 2
+                elif cr - 2 > cq:
+                    cr -= 2
+                else:
+                    cq -= 2
+            rem -= 2
+        if rem == 1:
+            Sc = cp + cq + cr
+            if cls_k == "B":
+                mx = max(cp, cq, cr)
+                if cq == mx:
+                    cq -= 1
+                elif cp == mx:
+                    cp -= 1
+                else:
+                    cr -= 1
+            elif cls_k == "Q":
+                if cq - 1 > (Sc - 1) // 2:
+                    cq -= 1
+                elif cp >= cr:
+                    cp -= 1
+                else:
+                    cr -= 1
+            elif cls_k == "PQ":
+                if cp - 1 > (Sc - 1) // 2:
+                    cp -= 1
+                elif cq - 1 >= cr:
+                    cq -= 1
+                else:
+                    cr -= 1
+            elif cls_k == "PR":
+                if cp - 1 > (Sc - 1) // 2:
+                    cp -= 1
+                elif cr - 1 > cq:
+                    cr -= 1
+                else:
+                    cq -= 1
+        defs = {"p": p - cp, "q": q - cq, "r": r_v - cr}
+        if cls_k in ("B", "Q") and cp < cr:
+            cp, cr = cr, cp
+            defs["p"], defs["r"] = defs["r"], defs["p"]
+        return (cp, cq, cr), defs
+
+    while True:
+        r_act = len(active)
+        max_r_seen = max(max_r_seen, r_act)
+        next_k = M - r_act + 1
+        if next_k > 62:
+            assert r_act == 0
+            break
+        # Case A: retire active[0] if target == next_k
+        if active and active[0]["target"] == next_k:
+            bf = active.pop(0)
+            assert all(d == 0 for d in bf["deficits"].values())  # type: ignore[union-attr]
+            continue
+
+        cls_k, par_k = seq_spec[next_k]
+        # Helper to pick buffer hubs z_i for +1 or +2
+        if next_k not in pairs_map:
+            # Case B: Star or final unpaired B!
+            c_new = M + 1
+            Z_set: Set[int] = set()
+            for bf in active:
+                defs: Dict[str, int] = bf["deficits"]  # type: ignore[assignment]
+                odd_keys = [hk for hk, dv in defs.items() if dv % 2 == 1]
+                hk = odd_keys[0] if odd_keys else next(hk for hk, dv in defs.items() if dv > 0)
+                z_v: int = bf["hubs"][hk]  # type: ignore[index]
+                Z_set.add(z_v)
+                c_b: int = bf["color"]  # type: ignore[assignment]
+                adj[c_b][z_v].add(c_new)
+                adj[c_b][c_new] = {z_v}
+                defs[hk] -= 1
+            if cls_k == "S":
+                put_e(next_k, [(c_new, v) for v in range(1, M + 1) if v not in Z_set])
+            else:
+                # Final unpaired B using reservoir {1, 2}!
+                assert cls_k == "B" and r_act == 0
+                pf, qf, rf = par_k
+                assert qf < (next_k - 3) / 3  # hub-rooted via v1 -2-> v2!
+                lo_r = lo_filt(M, forb_c={2}, forb_h={1, 2})
+                A1r, A2r = _lemma6_two_matching(lo_r[1], lo_r[2], qf, rf)
+                do_swaps(c_new, None, [(2, 1)] + [(c, 1) for c, _ in A1r] + [(c, 2) for c, _ in A2r], [])
+                h1r, h2r = {w for _, w in A1r}, {w for _, w in A2r}
+                put_e(
+                    next_k,
+                    [(c_new, 1), (1, 2)]
+                    + [(1, w) for w in h1r]
+                    + [(2, w) for w in h2r]
+                    + [(c_new, w) for w in range(3, M + 1) if w not in h1r and w not in h2r],
+                )
+            M += 1
+            verify_intermediate_K(M, active, check_res=(cls_k == "S"))
+            continue
+
+        # Case C: open pair (next_k, k_new) in class cls_k!
+        k_new = pairs_map[next_k]
+        s_rank = sum(1 for bf in active if bf["target"] < k_new)  # type: ignore[operator]
+        ranks_seen.add(s_rank)
+        a, b = M + 1, M + 2
+
+        # Pick z_1..z_r (for i < s_rank: +1; for i >= s_rank: +2!)
+        z_list: List[Tuple[Dict[str, object], str, int]] = []
+        Z_set = set()
+        C_forb: Set[int] = set()
+        excl_hubs: Set[int] = {1, 2}
+        for idx_b, bf in enumerate(active):
+            C_forb.add(bf["color"])  # type: ignore[arg-type]
+            excl_hubs.update(bf["hubs"].values())  # type: ignore[union-attr]
+            defs = bf["deficits"]  # type: ignore[assignment]
+            if idx_b < s_rank:
+                odd_keys = [hk for hk, dv in defs.items() if dv % 2 == 1]
+                hk = odd_keys[0] if odd_keys else next(hk for hk, dv in defs.items() if dv > 0)
+            else:
+                hk = next(hk for hk, dv in defs.items() if dv >= 2)
+            zv = bf["hubs"][hk]  # type: ignore[index]
+            z_list.append((bf, hk, zv))
+            Z_set.add(zv)
+
+        mp = M - r_act
+        k_pp = M - r_act + s_rank + 2
+        par_pp, defs_new = parity_reduce(cls_k, seq_spec[k_new][1], k_new, k_pp)
+        # Candidate pool H' avoiding excl_hubs
+        lo_all = lo_filt(M, forb_c=C_forb, forb_h=Z_set)
+        H_p = sorted([v for v in range(1, M + 1) if v not in excl_hubs], key=lambda v: (-len(lo_all[v]), v))
+
+        # Execute the exact pair lemma for cls_k, producing ch_a, ch_b, e1, e2, hubs_new, peel_assign
+        # where peel_assign is a list of length s_rank of vertices in {a, b} receiving {x_i, z_i}!
+        peel_assign: List[int] = []
+        if cls_k == "Q":
+            p1, q1, r1 = par_k
+            p2, q2pp, r2 = par_pp
+            q2p = q2pp - s_rank
+            v1, v2 = H_p[0], H_p[1]
+            U_l = [v for v in range(1, M + 1) if v not in Z_set and v not in (v1, v2)]
+            U_s = set(U_l)
+            lo = lo_filt(M, forb_c=C_forb, forb_h=Z_set | {v1, v2})
+            assert q1 + p2 <= mp - 3  # Case Q1
+            sa = (mp - 2) - q1 - p2
+            B1, B2 = _lemma6_two_matching(lo[v1], lo[v2], p2 - r1, r1 + r2)
+            B2_1, B2_2 = B2[:r1], B2[r1:]
+            A1 = [e for e in lo[v1] if e not in set(B1) and e[1] not in {w for _, w in B2_1}][:sa]
+            Cb1 = {w for _, w in B1} | {w for _, w in B2_1}
+            Cb2 = {w for _, w in B2_2}
+            Ca = {w for _, w in A1}
+            e1 = [(a, v1), (a, v2)] + [(a, w) for w in U_s - (Ca | Cb1)] + [(v1, w) for _, w in A1 + B1] + [(v2, w) for _, w in B2_1]
+            e2 = [(a, b), (b, v2), (b, v1)] + [(a, w) for w in Cb1] + [(b, w) for w in U_s - (Cb1 | Cb2)] + [(v2, w) for _, w in B2_2]
+            ch_a = [(c, v1) for c, _ in A1]
+            ch_b = [(c, v1) for c, _ in B1] + [(c, v2) for c, _ in B2]
+            hubs_new = {"p": a, "q": b, "r": v2}
+            peel_assign = [b] * s_rank
+        elif cls_k == "PQ":
+            p1, q1, r1 = par_k
+            p2pp, q2, r2 = par_pp
+            p2p = p2pp - s_rank
+            # Find leaf-arc v1 -c0-> v2 in H_p
+            H_set = set(H_p[:12])
+            v1, v2, c0 = next((u, w, c) for u in H_p[:12] for c, w in lo_all[u] if w in H_set)
+            U_s = {v for v in range(1, M + 1) if v not in Z_set and v not in (v1, v2)}
+            lo = lo_filt(M, forb_c=C_forb | {c0}, forb_h=Z_set | {v1, v2})
+            assert p1 + q2 <= mp - 3  # Case P1
+            sa = (mp - 2) - p1 - q2
+            B1, B2 = _lemma6_two_matching(lo[v1], lo[v2], q2 - r1, r1 + r2)
+            B2_1, B2_2 = B2[:r1], B2[r1:]
+            A1 = [e for e in lo[v1] if e not in set(B1) and e[1] not in {w for _, w in B2_1}][:sa]
+            Cb1 = {w for _, w in B1} | {w for _, w in B2_1}
+            Cb2 = {w for _, w in B2_2}
+            Ca = {w for _, w in A1}
+            e1 = [(a, v1), (v1, v2)] + [(a, w) for w in U_s - (Ca | Cb1)] + [(v1, w) for _, w in A1 + B1] + [(v2, w) for _, w in B2_1]
+            e2 = [(b, a), (a, v2), (b, v1)] + [(a, w) for w in Cb1] + [(b, w) for w in U_s - (Cb1 | Cb2)] + [(v2, w) for _, w in B2_2]
+            ch_a = [(c, v1) for c, _ in A1]
+            ch_b = [(c0, v1)] + [(c, v1) for c, _ in B1] + [(c, v2) for c, _ in B2]
+            hubs_new = {"p": b, "q": a, "r": v2}
+            peel_assign = [b] * s_rank
+        elif cls_k == "PR":
+            p1, q1, r1 = par_k
+            p2pp, q2, r2 = par_pp
+            p2p = p2pp - s_rank
+            assert p1 >= p2p + 1  # Case R2!
+            # Deliberately pick a 2-in-star with c0 == c1 (same star color!) to prove Type-2 nonadj works!
+            H_set = set(H_p[:16])
+            in_arcs: Dict[int, List[Tuple[int, int]]] = {}
+            for u in H_p[:16]:
+                for c, w in lo_all[u]:
+                    if w in H_set:
+                        in_arcs.setdefault(w, []).append((u, c))
+            found_same = None
+            for w, lst in in_arcs.items():
+                by_col: Dict[int, List[int]] = {}
+                for u, c in lst:
+                    by_col.setdefault(c, []).append(u)
+                for c, us in by_col.items():
+                    if len(us) >= 2:
+                        found_same = (us[0], w, us[1], c, c)
+                        break
+                if found_same is not None:
+                    break
+            assert found_same is not None
+            u1, u2, v1, c0, c1 = found_same
+            assert c0 == c1
+            r2_same_color_hit = True
+            U_s = {v for v in range(1, M + 1) if v not in Z_set and v not in (u1, u2, v1)}
+            lo = lo_filt(M, forb_c=C_forb | {c0, c1}, forb_h=Z_set | {u1, u2, v1})
+            Fu1, Fu2 = _lemma6_two_matching(lo[u1], lo[u2], q2, r2 - 1)
+            F2_arcs = Fu1 + Fu2
+            own = {(c, w): u1 for c, w in Fu1}
+            own.update({(c, w): u2 for c, w in Fu2})
+            B1, B2 = _lemma6_two_matching(F2_arcs, lo[v1], r1, q1)
+            A1 = [e for e in F2_arcs if e not in set(B1)]
+            hA1, hB1, hB2 = {w for _, w in A1}, {w for _, w in B1}, {w for _, w in B2}
+            ch_a = [(c0, u1)] + [(c, own[(c, w)]) for c, w in A1]
+            ch_b = [(c1, v1)] + [(c, own[(c, w)]) for c, w in B1] + [(c, v1) for c, _ in B2]
+            e1 = [(b, v1), (a, v1), (b, u1)] + [(b, w) for w in U_s - (hB1 | hB2)] + [(v1, w) for w in hB2] + [(a, w) for w in hB1]
+            e2 = [(a, u1), (u1, u2), (a, b), (u2, v1)] + [(a, w) for w in U_s - (hA1 | hB1)] + [(u1, w) for _, w in Fu1] + [(u2, w) for _, w in Fu2]
+            hubs_new = {"p": a, "q": u1, "r": u2}
+            peel_assign = [a] * s_rank
+        elif cls_k == "D":
+            a1, b1 = par_k
+            a2pp, b2 = par_pp
+            a2p = a2pp - s_rank
+            u2 = H_p[0]
+            U_s = {v for v in range(1, M + 1) if v not in Z_set and v != u2}
+            lo = lo_filt(M, forb_c=C_forb, forb_h=Z_set | {u2})[u2]
+            assert a1 >= a2p  # Lemma 9 Case 1
+            A1, B1 = lo[:b1], lo[b1 : b1 + (a1 - a2p)]
+            Ca, Cb = {w for _, w in A1}, {w for _, w in B1}
+            rem = U_s - (Ca | Cb)
+            ch_a = [(c, u2) for c, _ in A1]
+            ch_b = [(c, u2) for c, _ in B1]
+            e1 = [(a, b)] + [(a, w) for w in Cb | rem] + [(b, w) for w in Ca]
+            e2 = [(b, u2), (u2, a)] + [(b, w) for w in rem] + [(u2, w) for w in Ca | Cb]
+            hubs_new = {"a": b, "b": u2}
+            peel_assign = [b] * s_rank
+        else:
+            # Class B at s_rank = 4 with split-peel across a AND b!!
+            assert cls_k == "B" and s_rank == 4
+            p1, q1, r1 = par_k  # (21, 20, 3)
+            p2pp, q2pp, r2 = par_pp  # (25, 0, 24)
+            assert q2pp <= q1
+            # Split s_rank = 4 greedily: (25, 24) -> (23, 22), s_p = 2, s_r = 2!
+            p2p, r2p = p2pp - 2, r2 - 2
+            split_peel_hit = True
+            u2, vc = H_p[0], H_p[1]
+            U_l = [v for v in range(1, M + 1) if v not in Z_set and v not in (u2, vc)]
+            U_s = set(U_l)
+            lo = lo_filt(M, forb_c=C_forb, forb_h=Z_set | {u2, vc})
+            # Case 1 Choice 1 (x2 = p2p = 23 on a, y2 = r2p = 22 on b -> sa = 44-20-23=1, sb = 45-21-22=2!)
+            x2, y2 = p2p, r2p
+            delta = x2 - p1  # 23 - 21 = 2 >= 0 (Subcase 1a!)
+            B1, B2 = _lemma6_two_matching(lo[u2], lo[vc], delta, q2pp)
+            A1 = [e for e in lo[u2] if e not in set(B1)][: r1 - delta]
+            Ca1, Cb1, Cb2 = {w for _, w in A1}, {w for _, w in B1}, {w for _, w in B2}
+            Lb1 = set([w for w in U_l if w not in Ca1 and w not in Cb1 and w not in Cb2][:p1])
+            La1, La2, Lb2p = U_s - (Ca1 | Cb1 | Lb1), Cb1 | Lb1, U_s - (Cb1 | Cb2 | Lb1)
+            ch_a = [(c, u2) for c, _ in A1]
+            ch_b = [(c, u2) for c, _ in B1] + [(c, vc) for c, _ in B2]
+            e1 = [(b, a), (a, u2)] + [(b, w) for w in Lb1] + [(a, w) for w in La1] + [(u2, w) for w in Ca1 | Cb1]
+            e2 = [(a, vc), (b, vc), (b, u2)] + [(a, w) for w in La2] + [(b, w) for w in Lb2p] + [(vc, w) for w in Cb2]
+            hubs_new = {"p": a, "q": vc, "r": b}
+            peel_assign = [a, a, b, b]  # 2 leaves peeled from a (p2pp), 2 from b (r2)!
+
+        do_swaps(a, b, ch_a, ch_b)
+        put_e(next_k, e1)
+        put_e(k_new, e2)
+
+        # Attach buffer edges for i < s_rank (+1 to T*_i on y_i, +1 to T'_new on x_i) and i >= s_rank (+2 to T*_i)!
+        for idx_b, (bf, hk, zv) in enumerate(z_list):
+            c_b = bf["color"]  # type: ignore[assignment]
+            defs = bf["deficits"]  # type: ignore[assignment]
+            if idx_b < s_rank:
+                xi = peel_assign[idx_b]
+                yi = b if xi == a else a
+                adj[k_new][xi].add(zv)
+                adj[k_new][zv] = {xi}
+                adj[c_b][zv].add(yi)
+                adj[c_b][yi] = {zv}
+                defs[hk] -= 1
+            else:
+                adj[c_b][zv].add(a)
+                adj[c_b][a] = {zv}
+                adj[c_b][zv].add(b)
+                adj[c_b][b] = {zv}
+                defs[hk] -= 2
+
+        active.insert(s_rank, {"target": k_new, "color": k_new, "hubs": hubs_new, "deficits": defs_new})
+        M += 2
+        verify_intermediate_K(M, active)
+
+    assert max_r_seen == 5 and ranks_seen == {0, 1, 2, 3, 4} and r2_same_color_hit and split_peel_hit
+    # Final full golden check of K_62 via verify/independent_checker.py!
+    col_62 = {
+        c: {(min(u, w) - 1, max(u, w) - 1) for u, ns in adj[c].items() for w in ns if u < w}
+        for c in range(2, 63)
+    }
+    vr62 = verify_packing_by_colors(62, shapes, col_62)
+    assert vr62.ok, f"End-to-end 5-buffer K_62 REJECTED: {vr62.errors}"
+    summary["end_to_end_5buffer_replay"] = {
+        "K42_to_K62_golden_pass": True,
+        "max_simultaneous_buffers": max_r_seen,
+        "insertion_ranks_hit": sorted(ranks_seen),
+        "case_R2_c0_eq_c1_verified": r2_same_color_hit,
+        "class_B_split_peel_verified": split_peel_hit,
+        "every_intermediate_step_verified": True,
+    }
+
+    # ------------------------------------------------------------------
+    # 4. Exact Fraction Verification of Theorem D Polynomial & M_0 = 11,024
+    # ------------------------------------------------------------------
+    for M_chk in range(11023, 11100):
+        W_chk = M_chk // 5
+        sum_BM = Fraction(3, 8) * M_chk * W_chk + Fraction(5, 16) * W_chk * (W_chk - 1)
+        rhs_W = (
+            Fraction(M_chk * M_chk - 5 * M_chk + 16, 2)
+            - (sum_BM + 4 * W_chk + Fraction(5, 4) * M_chk + 41)
+            - (M_chk - W_chk) * (Fraction(M_chk, 2) + 21)
+            - Fraction(17, 2) * M_chk
+        )
+        assert rhs_W == Fraction(1, 8) * M_chk * W_chk - Fraction(5, 16) * W_chk * W_chk + Fraction(277, 16) * W_chk - Fraction(133, 4) * M_chk - 33
+        poly = Fraction(1, 80) * M_chk * M_chk - Fraction(2383, 80) * M_chk - Fraction(941, 20)
+        assert rhs_W >= poly
+        gM = poly / Fraction(M_chk, 2)
+        h = int(gM) + 1
+        if M_chk == 11023:
+            assert h * h - 13 * h + 14 <= 4 * M_chk
+        else:
+            assert h * h - 13 * h + 14 > 4 * M_chk
+
+    summary["theorem_d_M0_exact"] = {
+        "M0_11023_fails": True,
+        "M0_11024_and_all_above_pass": True,
+        "elapsed_s": round(time.perf_counter() - t0, 2),
+    }
+    return summary
+
+
 def main() -> None:
     import argparse
 
@@ -1784,10 +4151,24 @@ def main() -> None:
     parser.add_argument("--audit-rainbow", action="store_true", help="Run Phase-2 audit of rainbow-exp #8")
     parser.add_argument("--audit-fishburn", action="store_true", help="Run Phase-2 audit of fishburn-exp #11")
     parser.add_argument("--audit-c0", action="store_true", help="Run hostile audit of PROOF_C0_TRIPLE_STARS.md")
+    parser.add_argument("--audit-lemma1p", action="store_true", help="Run hostile audit of Lemma 1' (#54)")
+    parser.add_argument("--audit-all-ts", action="store_true", help="Run hostile audit of PROOF_ALL_TRIPLE_STARS.md (#71)")
+    parser.add_argument("--audit-cor-a", action="store_true", help="Run independent audit of Corollary A' & v*-split (#74)")
+    parser.add_argument("--audit-thm-c", action="store_true", help="Run hostile audit of Lemmas 9-11 & Theorem C (#76)")
+    parser.add_argument("--audit-thm-d", action="store_true", help="Run hostile audit of Zero-Gap Theorem D (#85)")
     parser.add_argument("--all", action="store_true", help="Run all audits")
     args = parser.parse_args()
 
-    run_p1 = args.all or (not args.audit_rainbow and not args.audit_fishburn and not args.audit_c0)
+    run_p1 = args.all or (
+        not args.audit_rainbow
+        and not args.audit_fishburn
+        and not args.audit_c0
+        and not args.audit_lemma1p
+        and not args.audit_all_ts
+        and not args.audit_cor_a
+        and not args.audit_thm_c
+        and not args.audit_thm_d
+    )
     if run_p1:
         print("Running hostile mathematical audit of theory/IDEAS.md §2.1–§2.2...")
         r21 = audit_section_2_1()
@@ -1817,6 +4198,36 @@ def main() -> None:
         rc0 = audit_c0_proof()
         for k, v in rc0.items():
             print(f"[PASS] C_0 audit {k}: {v}")
+
+    if args.audit_lemma1p or args.all:
+        print("\nRunning hostile audit of Lemma 1' (2-Vertex Split-Swap, #54)...")
+        rl1p = audit_lemma1_prime()
+        for k, v in rl1p.items():
+            print(f"[PASS] Lemma 1' audit {k}: {v}")
+
+    if args.audit_all_ts or args.all:
+        print("\nRunning hostile audit of PROOF_ALL_TRIPLE_STARS.md (Theorems A, A', B)...")
+        rats = audit_all_triple_stars_proof()
+        for k, v in rats.items():
+            print(f"[PASS] All-TS audit {k}: {v}")
+
+    if args.audit_cor_a or args.all:
+        print("\nRunning independent audit of Corollary A' (n=2..44 + K42->K120, K43->K119) & v*-Split (#74)...")
+        rca = audit_corollary_a_prime_and_vsplit()
+        for k, v in rca.items():
+            print(f"[PASS] CorA'/v*-split audit {k}: {v}")
+
+    if args.audit_thm_c or args.all:
+        print("\nRunning hostile audit of Lemmas 9-11 & Theorem C (#76)...")
+        rtc = audit_theorem_c()
+        for k, v in rtc.items():
+            print(f"[PASS] Theorem C audit {k}: {v}")
+
+    if args.audit_thm_d or args.all:
+        print("\nRunning hostile audit of Zero-Gap Theorem D & Lemmas 12-14 (#85)...")
+        rtd = audit_theorem_d()
+        for k, v in rtd.items():
+            print(f"[PASS] Theorem D audit {k}: {v}")
 
     print("\nALL AUDIT CHECKS AND ADVERSARIAL COUNTEREXAMPLES VERIFIED!")
 

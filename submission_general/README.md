@@ -17,7 +17,7 @@ Let $\mathcal{T}_I$ denote the class of **all trees with at most $I$ internal (n
 
 | Result | Scope & Guarantees | Key Mechanism |
 |---|---|---|
-| **Theorem 1** (All Bounded-Internal Trees $\mathcal{T}_I$ of Arbitrary Diameter) | **Every fixed $I \ge 2$, ALL $\mathcal{T}_I$ (arbitrary diameter $\le I + 1$, arbitrary zero-leaf vertices $p_v = 0$, zero gap, zero root-degree bound, zero star padding after $M_0(I)$, arbitrary interleaving and parity, linear $\Delta(T_k) \ge \lceil(k-1)/I\rceil = \Theta_I(k)$):** from the star prefix $K_{M_0(I)}$ (or any compliant base $K_m$, $m \ge M_0(I)$), every sequence $T_{m+1}, \dots, T_n \in \mathcal{T}_I$ extends deterministically in $O_I(n^2)$ time to an exact decomposition $K_n = T'_2 \oplus \dots \oplus T'_m \oplus T_{m+1} \oplus \dots \oplus T_n$. | Markov Co-Hub Core $H'''$ + $K_{\mathrm{ind}}$ + $(r+1)$-Clique Exchangeability (`Lemma 2`); General-$I$ `(Res-Twin)` $2$-Guard BFS Pre-Order $1$-Step Reservoir (`Lemma 3`); **5-Line Antisymmetric-Shift Theorem + 3-Layer Acyclic Host-Side Zero-Leaf Spine Embedding** (`Lemma 4`); Dual zero-gap $k=2$ $r=2$ + `Cyclic K_3` + 2-Step Multi-Shift Equalization + exhaustive `19/19` forests for $k=4,5,6$ + **Zero-Ringel Symmetric Sidon Forest & Integer $|D_0|$-Regular König–Birkhoff Matrix $M_S = |D_0| f_S$ for ALL $k \ge 7$** (`Lemma 5`, $S_{\mathrm{cap}} \ge 0.1696 - 1/r > 1/7$, $\rho_m \le 37/42 < 8/9$); **Collision-Free Joint Block Flow–Birkhoff Deficit Schedule** (`Lemma 6`). |
+| **Theorem 1** (All Bounded-Internal Trees $\mathcal{T}_I$ of Arbitrary Diameter) | **Every fixed $I \ge 2$, ALL $\mathcal{T}_I$ (arbitrary diameter $\le I + 1$, arbitrary zero-leaf vertices $p_v = 0$, zero gap, zero root-degree bound, zero star padding after $M_0(I)$, arbitrary interleaving and parity, linear $\Delta(T_k) \ge \lceil(k-1)/I\rceil = \Theta_I(k)$):** from the star prefix $K_{M_0(I)}$ (or any compliant base $K_m$, $m \ge M_0(I)$), every sequence $T_{m+1}, \dots, T_n \in \mathcal{T}_I$ extends deterministically in $O_I(n^2)$ time to an exact decomposition $K_n = T'_2 \oplus \dots \oplus T'_m \oplus T_{m+1} \oplus \dots \oplus T_n$. | Markov Co-Hub Core $H'''$ + $K_{\mathrm{ind}}$ + $(r+1)$-Clique Exchangeability (`Lemma 2`); General-$I$ `(Res-Twin)` $2$-Guard BFS Pre-Order $1$-Step Reservoir (`Lemma 3`); **5-Line Antisymmetric-Shift Theorem + 3-Layer Acyclic Host-Side Zero-Leaf Spine Embedding** (`Lemma 4`); Dual zero-gap $k=2$ $r=2$ + `Cyclic K_3` + 2-Step Multi-Shift Equalization + exhaustive `19/19` forests for $k=4,5,6$ + **Zero-Ringel Symmetric Sidon Forest & Integer $|D_0|$-Regular König–Birkhoff Matrix $M_S = |D_0| f_S$ for ALL $k \ge 7$** (`Lemma 5`, $S_{\mathrm{cap}} \ge 0.1696 - 1/r > 1/7$, $\rho_m \le 37/42 < 8/9$); **Streaming Carathéodory–Birkhoff Joint Block Deficit Schedule** (`Lemma 6`). |
 | **Corollary 1** ($(1 - o_I(1))n$ Trees & $n$-Chromatic Host Transfer) | For every fixed $I \ge 2$ and $n \ge M_0(I)$, the $n - M_0(I) = (1 - o_I(1))n$ largest trees in $\mathcal{T}_I$ pack into $K_n$ (with $S_2, \dots, S_{M_0(I)}$) and into **every** $n$-chromatic host graph. | Theorem 1 + Gyárfás (2014) homomorphic pullback. |
 
 The algorithm is completely constructive and deterministic ($O_I(n^2)$ time, zero backtracking, zero randomness, zero Ringel/Rosa/MPS21 assumptions). Eliminating the finite star prefix $K_{M_0(I)}$ and settling unbounded-$I$ classes ($I = \Theta(n)$) remain open and are documented transparently in [`PAPER.md`](PAPER.md).
@@ -40,11 +40,11 @@ The algorithm is completely constructive and deterministic ($O_I(n^2)$ time, zer
 Requires only **Python 3.10+** (standard library only; zero external dependencies).
 
 ```bash
-# Default standalone referee suite (~4.8s, fixed seed 20261231, 0 float constants in AST):
+# Default standalone referee suite (~7.1s, fixed seed 20261231, 0 float constants in AST):
 #   - Suite 1 (0.00s): 6/6 negative-control mutation tests rejected with tight distinct errors
 #                      (collision, out-of-range, AHU shape mismatch, missing K_6 edge + edge count,
 #                       induced cycle C_3, self-loop)
-#   - Suite 2 (3.39s): Exact int/Fraction verification of Lemmas 4, 5D, 5E, 6(2), and Section 6:
+#   - Suite 2 (5.65s): Exact int/Fraction verification of Lemmas 4, 5D, 5E, 6(2), and Section 6:
 #                      * Lemma 4: 477/477 k=3 spine trees (144 exhaustive I=3..5 + 333 distinct I=6)
 #                        + k=4, z=4 branching (I=8, r=5) + k=8 odd-hub Sidon (r=41, s_0=-1)
 #                      * Lemma 5D: exhaustive 19/19 forests for k=4,5,6 (r=5,7,9), 507/507 bijections,
@@ -55,8 +55,9 @@ Requires only **Python 3.10+** (standard library only; zero external dependencie
 #                        universal exact Fraction bounds for ALL k=7..1,000 (s_m >= 7/44, rho_m <= 37/42 < 8/9,
 #                        S_cap >= 106/625 - 1/r > 1/7)
 #                      * Multi-shift 2-step residual spill equalization: 5/5 (r in {3, 5, 7, 9, 23})
-#                      * Lemma 6(2) & Section 6: 60/60 Joint Block Flow-Birkhoff collision-free rounding runs
-#                        (0 Z_buf collisions, max_dev = 0.08 I^2 Delta_max^3 <= 4 I^2 Delta_max^3)
+#                      * Lemma 6(2) & Section 6: 30/30 Streaming Caratheodory-Birkhoff runs with varying
+#                        per-tree Delta_i^(u), L=30/60/120 Cramer flatness & 100k->(300k,3M) (878,453 steps;
+#                        0 Z_buf collisions, max_dev = 0.07 I^2 Delta_max^3 <= 4 I^2 Delta_max^3, max_bits=46)
 #                        + exact rational excess (451/5000, 254/625, 17/5000, 17/2460, 151/30750 > 1/210)
 #   - Suite 3 (0.19s): 11 LIVE General-I (Res-Twin) 1-Step BFS Pre-Order packings (Lemma 3):
 #                      7 individual arbitrary-diameter classes (P_4, P_6 diam 7, Subdivided 3-star I=7 diam 6,
@@ -71,7 +72,7 @@ Requires only **Python 3.10+** (standard library only; zero external dependencie
 #                      D(2,2)+u, P_3+P_3+u, I=9 z=2 P_9 diam 10, P_3+P_3+2z diam 8, max_b=0.1789)
 python submission_general/verify_general_theorem.py
 
-# Also 100% cross-check ALL 57/57 full K_n packings (~8.7s, ZERO silent skips)
+# Also 100% cross-check ALL 57/57 full K_n packings (~10.9s, ZERO silent skips)
 # against the repository's independent golden verifier (verify/independent_checker.py, locked to data/743.lean):
 python submission_general/verify_general_theorem.py --cross-check
 

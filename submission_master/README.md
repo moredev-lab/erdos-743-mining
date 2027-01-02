@@ -16,7 +16,7 @@ Let $\mathcal{T}_{t+1}^{(2)}$ denote the class of **all diameter $\le 4$ (depth 
 
 | Result | Scope & Guarantees | Key Mechanism |
 |---|---|---|
-| **Theorem 1** (Master Theorem for ALL Fixed $t \ge 1$) | **Every fixed $t \ge 1$, ALL $\mathcal{T}_{t+1}^{(2)}$ (zero $\Delta_t$-gap, zero root-degree bound down to $q = 0$, arbitrary interleaving and parity, zero star padding after $M_0(t)$, linear $\Delta(T_k) \ge \lceil(k-1)/(t+1)\rceil = \Theta_t(k)$):** from the star prefix $K_{M_0(t)}$ (or any compliant base $K_m$, $m \ge M_0(t)$), every sequence $T_{m+1}, \dots, T_n \in \mathcal{T}_{t+1}^{(2)}$ extends deterministically in $O_t(n^2)$ time to an exact decomposition $K_n = T'_2 \oplus \dots \oplus T'_m \oplus T_{m+1} \oplus \dots \oplus T_n$. | Markov Co-Hub Core $H'''$ ($|E(G_{\mathrm{cohub}})| < \binom{t+1}{2} M$) + Co-Hub Independent Set $K_{\mathrm{ind}}$ + $(r+1)$-Clique Exchangeability (`Lemma 3`); **ONE unified zero-$q$-cost `Circulant K_{2s-1}` $\sigma_1$-mode engine for ALL $s \ge 5$** (`Lemmas 5–7`, $C_q \equiv 0$, $S_{\mathrm{cap}} > \frac{1}{s} + \frac{0.007}{s}$, $\rho_k \le 1 - \frac{1}{s}$, composite-$r$ orbit integrality); $s = 4$ Stride + `Lifted Cyclic K_4` (`Lemmas 6B, 7, 8`); Zero-Gap Inductive Cover with actual nonzero hub allocation (`Lemma 9`); General-$t$ Offline Deficit Partition $\le 16t^2$ (`Lemma 10`); **Indestructible `(Res-Twin)` $2$-Guard Zero-Randomness $1$-Step $t$-Reservoir** (`Lemma 4`). |
+| **Theorem 1** (Master Theorem for ALL Fixed $t \ge 1$) | **Every fixed $t \ge 1$, ALL $\mathcal{T}_{t+1}^{(2)}$ (zero $\Delta_t$-gap, zero root-degree bound down to $q = 0$, arbitrary interleaving and parity, zero star padding after $M_0(t)$, linear $\Delta(T_k) \ge \lceil(k-1)/(t+1)\rceil = \Theta_t(k)$):** from the star prefix $K_{M_0(t)}$ (or any compliant base $K_m$, $m \ge M_0(t)$), every sequence $T_{m+1}, \dots, T_n \in \mathcal{T}_{t+1}^{(2)}$ extends deterministically in $O_t(n^2)$ time to an exact decomposition $K_n = T'_2 \oplus \dots \oplus T'_m \oplus T_{m+1} \oplus \dots \oplus T_n$. | Markov Co-Hub Core $H'''$ ($|E(G_{\mathrm{cohub}})| < \binom{t+1}{2} M$) + Co-Hub Independent Set $K_{\mathrm{ind}}$ + $(r+1)$-Clique Exchangeability (`Lemma 3`); **ONE unified zero-$q$-cost `Circulant K_{2s-1}` $\sigma_1$-mode engine for ALL $s \ge 5$** (`Lemmas 5–7`, $C_q \equiv 0$, $S_{\mathrm{cap}} > \frac{1}{s} + \frac{0.007}{s}$, $\rho_k \le 1 - \frac{1}{s}$, composite-$r$ orbit integrality); $s = 4$ Stride + `Lifted Cyclic K_4` (`Lemmas 6B, 7, 8`); Zero-Gap Inductive Cover with actual nonzero hub allocation (`Lemma 9`); Collision-Free Streaming Carathéodory–Birkhoff Joint Block Rounding $\le 13t^4$ (`Lemma 10`); **Indestructible `(Res-Twin)` $2$-Guard Zero-Randomness $1$-Step $t$-Reservoir** (`Lemma 4`). |
 | **Corollary 1** ($(1 - o_t(1))n$ Trees & $n$-Chromatic Host Transfer) | For every fixed $t \ge 1$ and $n \ge M_0(t)$, the $n - M_0(t) = (1 - o_t(1))n$ largest trees in $\mathcal{T}_{t+1}^{(2)}$ pack into $K_n$ (with $S_2, \dots, S_{M_0(t)}$) and into **every** $n$-chromatic host graph. | Theorem 1 + Gyárfás (2014) homomorphic pullback. |
 
 The algorithm is completely constructive and deterministic ($O_t(n^2)$ time, zero backtracking, zero probability). Eliminating the finite star prefix $K_{M_0(t)}$, unbounded-$t$ depth-$2$ trees ($2$-cherry barrier), and arbitrary-diameter bounded-internal-vertex trees remain open and are documented transparently in [`PAPER.md`](PAPER.md).
@@ -39,11 +39,11 @@ The algorithm is completely constructive and deterministic ($O_t(n^2)$ time, zer
 Requires only **Python 3.10+** (standard library only; zero external dependencies).
 
 ```bash
-# Default standalone referee suite (~10.4s, fixed seed 20261230, 0 float constants in AST):
+# Default standalone referee suite (~14.8s, fixed seed 20261230, 0 float constants in AST):
 #   - Suite 1 (0.00s): 6/6 negative-control mutation tests rejected with tight distinct errors
 #                      (collision, out-of-range, AHU shape mismatch, missing K_6 edge + edge count,
 #                       induced cycle C_3, self-loop)
-#   - Suite 2 (1.54s): Exact int/Fraction verification of Lemmas 5, 6, 7, 8, 10(2), and Section 6:
+#   - Suite 2 (6.15s–7.78s): Exact int/Fraction verification of Lemmas 5, 6, 7, 8, 10(2), and Section 6:
 #                      * Lemma 5: explicit 4-case (r-1)-matching in B'_r (ZERO q-shift) for ALL s = 3..20
 #                      * Lemma 7: 4-line zero-q-leaf Orientation 1 blueprint for ALL s = 4..50 + Orientation 2 (s=4)
 #                      * Lemma 6A: exhaustive all 2^r subsets for s = 5, 6, 7 (C_q == 0; S_cap = 0.2072>1/5,
@@ -53,8 +53,9 @@ Requires only **Python 3.10+** (standard library only; zero external dependencie
 #                      * Lemma 6B & Lemma 8: s=4 Stride Rule (0.3631, max 5/6, singleton gap g=7->(3,4)),
 #                        Cyclic K_4 derangements (0.2580 > 0.25, ratio 1/3), plus Paley QR_7 blueprint
 #                      * Section 6 & Lemma 10(2): exact rational excess 17/5000 (151/30750 > 1/210) AND
-#                        400/400 (100 per t in 4..7) adversarial + random offline deficit partition runs
-#                        confirming max_rem = 10.55*t^2 <= 14*t^2 and max_dev = 10.55*t^2 <= 16*t^2
+#                        29/29 zero-float Streaming Caratheodory-Birkhoff Joint Block Rounding runs across
+#                        ALL general-t engines (1,166,905 multi-hub steps, 0 collisions,
+#                        max_rem = 1.58*t^4 <= 9*t^4, max_dev = 1.58*t^4 <= 13*t^4, max_bits = 90)
 #   - Suite 3 (7.34s): 57 LIVE full K_n packings across t = 4, 5, 6, 7 (explicitly crossing t = 7!):
 #                      * t = 4 (25 packings: Orient1 Stride, Orient2 Stride, Cyclic K_4 q=0..2, Paley QR_7)
 #                      * t = 5 (12 packings: q=0..85% + 4-batch iter K_75->K_111, max_avg_birth/m=0.1926<=1/5, C_q=0)
@@ -69,7 +70,7 @@ Requires only **Python 3.10+** (standard library only; zero external dependencie
 #                      at q=0, q=85%, and extreme unbalanced q=0, p_2..p_t=1)
 python submission_master/verify_master_theorem.py
 
-# Also 100% cross-check ALL 83/83 full K_n packings (~33.4s, ZERO silent skips)
+# Also 100% cross-check ALL 83/83 full K_n packings (~30.0s, ZERO silent skips)
 # against the repository's independent golden verifier (verify/independent_checker.py, locked to data/743.lean):
 python submission_master/verify_master_theorem.py --cross-check
 

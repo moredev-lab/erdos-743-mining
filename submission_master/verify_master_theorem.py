@@ -23,8 +23,11 @@ Properties:
                 exhaustively verified for r = 9, 15, 21, 25.
     - Lemma 6B & Lemma 8: s = 4 Stride Rule (S_cap = 0.3651 > 1/4, max ratio 5/6, singleton gap g=7->(3,4)),
                 Cyclic K_4 derangements (S_cap = 0.2580 > 1/4, ratio 1/3), plus Paley QR_7 blueprint.
-    - Lemma 10(2) & Section 6: Exact rational excess 17/5000 (151/30750 > 1/210) AND 400/400 (100 per t in 4..7)
-                random + adversarial offline deficit partition runs confirming rem_d <= 14*t^2 and |red_b - prop_b| <= 16*t^2.
+    - Lemma 10(2) & Section 6: Exact rational excess 17/5000 (151/30750 > 1/210) AND Streaming Carathéodory–Birkhoff
+                Joint Block Rounding across ALL general-t engines (Lifted Cyclic K_4, Orient2, Orient1 t=4..6, Lifted s<=3)
+                with adversarial varying per-tree increments Delta_i^(u) in {1..2t-1}, D_i=0 edge case, strict BFS ker(A)={0},
+                Cramer denominator bound, 0 Z_buf collisions, M_deg <= 4*t^3, rem_d <= 9*t^4, |red_b - prop_b| <= 13*t^4,
+                PLUS EPAD's exact 100,000 -> (300,000, 3,000,000) multi-hub shared-A stress tests!
   Suite 3 (LIVE Constructive General-t Engines t = 4, 5, 6, 7 — Crossing t = 7!):
     - 57 full K_n packings: t = 4 (25: Orient1 Stride, Orient2 Stride, Cyclic K_4 q=0..2, Paley QR_7),
       t = 5 (12: q=0%..85% + 4-batch iter K_75->K_111), t = 6 (10: q=0%..85% + 3-batch iter K_90->K_123),
@@ -1633,6 +1636,641 @@ def step_res_twin_1step(
 # ---------------------------------------------------------------------------
 
 
+def _find_int_kernel_vec_m(mat: List[List[int]], n_cols: int) -> Optional[List[int]]:
+    """Exact integer Gaussian elimination (zero floats). Returns primitive alpha in ker(mat)\\{0} or None."""
+    if n_cols == 0:
+        return None
+    R = [list(row) for row in mat if any(x != 0 for x in row)]
+    n_rows = len(R)
+    piv_cols: List[int] = []
+    piv_row_idx = 0
+    for c in range(n_cols):
+        if piv_row_idx >= n_rows:
+            break
+        best_r = -1
+        best_abs = 0
+        for r in range(piv_row_idx, n_rows):
+            v = abs(R[r][c])
+            if v != 0 and (best_r == -1 or v < best_abs):
+                best_r = r
+                best_abs = v
+        if best_r == -1:
+            continue
+        if best_r != piv_row_idx:
+            R[piv_row_idx], R[best_r] = R[best_r], R[piv_row_idx]
+        pr = R[piv_row_idx]
+        pv = pr[c]
+        if pv < 0:
+            pr = [-x for x in pr]
+            R[piv_row_idx] = pr
+            pv = -pv
+        for r in range(piv_row_idx + 1, n_rows):
+            rv = R[r][c]
+            if rv == 0:
+                continue
+            g = math.gcd(pv, abs(rv))
+            m_r = pv // g
+            m_p = rv // g
+            row_r = R[r]
+            row_r[c] = 0
+            rg = 0
+            for j in range(c + 1, n_cols):
+                val = row_r[j] * m_r - pr[j] * m_p
+                row_r[j] = val
+                if val != 0:
+                    rg = math.gcd(rg, abs(val))
+            if rg > 1:
+                for j in range(c + 1, n_cols):
+                    row_r[j] //= rg
+        piv_cols.append(c)
+        piv_row_idx += 1
+    if len(piv_cols) == n_cols:
+        return None
+    piv_set = set(piv_cols)
+    free_c = next(c for c in range(n_cols) if c not in piv_set)
+    sol_f = [Fraction(0)] * n_cols
+    sol_f[free_c] = Fraction(1)
+    for idx in range(len(piv_cols) - 1, -1, -1):
+        pc = piv_cols[idx]
+        row_p = R[idx]
+        s = Fraction(0)
+        for j in range(pc + 1, n_cols):
+            if row_p[j] != 0 and sol_f[j] != 0:
+                s += row_p[j] * sol_f[j]
+        sol_f[pc] = -s / row_p[pc]
+    den_lcm = 1
+    for x in sol_f:
+        den_lcm = math.lcm(den_lcm, x.denominator)
+    vec = [int(x * den_lcm) for x in sol_f]
+    g_all = 0
+    for x in vec:
+        g_all = math.gcd(g_all, abs(x))
+    if g_all > 1:
+        vec = [x // g_all for x in vec]
+    assert any(x != 0 for x in vec)
+    for row in mat:
+        assert sum(row[c] * vec[c] for c in range(n_cols)) == 0
+    return vec
+
+
+def _birkhoff_caratheodory_m(
+    act: Tuple[int, ...],
+    rates: Mapping[int, Mapping[str, Fraction]],
+    max_hubs: int,
+) -> List[Tuple[Tuple[str, ...], Fraction]]:
+    """Exact Fraction Birkhoff-von Neumann + Caratheodory basic-support reduction on R_p(i, v)."""
+    n_r = len(act)
+    cols = sorted({v for i in act for v, val in rates[i].items() if val > 0})
+    n_c = len(cols)
+    assert n_c >= n_r
+    Q: List[List[Fraction]] = [[Fraction(0)] * n_c for _ in range(n_c)]
+    for ri, i in enumerate(act):
+        for ci, v in enumerate(cols):
+            Q[ri][ci] = rates[i].get(v, Fraction(0))
+        assert sum(Q[ri]) == Fraction(1)
+    c_def = [Fraction(1) - sum(Q[ri][ci] for ri in range(n_r)) for ci in range(n_c)]
+    assert all(cd >= 0 for cd in c_def)
+    if n_c > n_r:
+        d_rows = n_c - n_r
+        for ri in range(n_r, n_c):
+            for ci in range(n_c):
+                Q[ri][ci] = c_def[ci] / d_rows
+    agg: Dict[Tuple[str, ...], Fraction] = {}
+    rem_mass = Fraction(1)
+    while rem_mass > 0:
+        match_c = [-1] * n_c
+        adj_r = [[ci for ci in range(n_c) if Q[ri][ci] > 0] for ri in range(n_c)]
+
+        def dfs(u: int, vis: List[bool]) -> bool:
+            for v in adj_r[u]:
+                if not vis[v]:
+                    vis[v] = True
+                    if match_c[v] == -1 or dfs(match_c[v], vis):
+                        match_c[v] = u
+                        return True
+            return False
+
+        for ri in range(n_c):
+            vis = [False] * n_c
+            assert dfs(ri, vis)
+        perm = [-1] * n_c
+        for ci, ri in enumerate(match_c):
+            perm[ri] = ci
+        lam = min(Q[ri][perm[ri]] for ri in range(n_c))
+        assert lam > 0
+        for ri in range(n_c):
+            Q[ri][perm[ri]] -= lam
+        rem_mass -= lam
+        mk = tuple(cols[perm[ri]] for ri in range(n_r))
+        assert len(set(mk)) == n_r
+        for ri, i in enumerate(act):
+            assert rates[i].get(mk[ri], Fraction(0)) > 0
+        agg[mk] = agg.get(mk, Fraction(0)) + lam
+    decomp = [(mk, lam) for mk, lam in agg.items() if lam > 0]
+    assert sum(lam for _, lam in decomp) == Fraction(1)
+    pair_list = [(i, v) for i in act for v in cols if rates[i].get(v, Fraction(0)) > 0]
+    pair_idx = {p: idx for idx, p in enumerate(pair_list)}
+    while len(decomp) > 1:
+        n_v = len(decomp) - 1
+        mat = [[0] * n_v for _ in range(len(pair_list))]
+        m0 = decomp[0][0]
+        for j in range(1, len(decomp)):
+            mj = decomp[j][0]
+            for ri, i in enumerate(act):
+                if mj[ri] != m0[ri]:
+                    mat[pair_idx[(i, mj[ri])]][j - 1] += 1
+                    mat[pair_idx[(i, m0[ri])]][j - 1] -= 1
+        af = _find_int_kernel_vec_m(mat, n_v)
+        if af is None:
+            break
+        alpha = [-sum(af)] + af
+        theta = min(lam / (-a) for (_, lam), a in zip(decomp, alpha) if a < 0)
+        decomp = [(mk, lam + theta * a) for (mk, lam), a in zip(decomp, alpha) if lam + theta * a > 0]
+        assert sum(lam for _, lam in decomp) == Fraction(1)
+    assert len(decomp) <= n_r * max_hubs + 1
+    for ri, i in enumerate(act):
+        for v in cols:
+            assert sum((lam for mk, lam in decomp if mk[ri] == v), Fraction(0)) == rates[i].get(v, Fraction(0))
+    return decomp
+
+
+def _scb_round_master(
+    t_val: int,
+    all_trees: Sequence[int],
+    tgts: Mapping[int, Mapping[str, int]],
+    private_host: Mapping[int, str],
+    k_prime: Mapping[int, int],
+    steps: Sequence[Tuple[Tuple[int, ...], Mapping[int, int], int]],
+) -> Dict[str, Any]:
+    """
+    Exact ZERO-FLOAT Lemma 10(2) Streaming Caratheodory-Birkhoff Joint Block Rounding for T_{t+1}^(2):
+      Delta_max = 2t - 1, K <= (2t - 2)(t + 1), M_deg = (2t - 2)(t + 1)(2t - 1) <= 4 t^3,
+      min_req <= 10 t, 0 <= rem_{d,i} <= t(2 M_deg + 10 t) <= 9 t^4, |red - prop_red| <= 13 t^4.
+    """
+    dmax = 2 * t_val - 1
+    M_deg = (2 * t_val - 2) * (t_val + 1) * dmax
+    min_req = 10 * t_val
+    rem_bound = t_val * (2 * M_deg + min_req)
+    dev_bound = rem_bound + M_deg
+    assert M_deg <= 4 * (t_val ** 3)
+    assert rem_bound <= 9 * (t_val ** 4)
+    assert dev_bound <= 13 * (t_val ** 4)
+
+    D_i: Dict[int, int] = {i: 0 for i in all_trees}
+    total_steps = 0
+    for act, dmap, mult in steps:
+        assert mult >= 1 and set(act) == set(dmap.keys())
+        for i in act:
+            assert 1 <= dmap[i] <= dmax
+            D_i[i] += dmap[i] * mult
+        total_steps += mult
+
+    act_trees = [i for i in all_trees if D_i[i] > 0]
+    for i in all_trees:
+        if D_i[i] == 0:
+            assert all(i not in act for act, _, _ in steps)
+        u_i = private_host[i]
+        assert u_i in tgts[i]
+        for j in all_trees:
+            if j != i:
+                assert u_i not in tgts[j], f"Private host {u_i} leaked into tree {j}!"
+
+    caps: Dict[int, Dict[str, int]] = {}
+    d_star: Dict[int, Dict[str, Fraction]] = {}
+    rates: Dict[int, Dict[str, Fraction]] = {}
+    rem_d: Dict[int, Fraction] = {}
+    S_tot: Dict[int, int] = {}
+    for i in act_trees:
+        S_i = k_prime[i] - (t_val + 1) + D_i[i]
+        assert sum(tgts[i].values()) == S_i
+        S_tot[i] = S_i
+        u_i = private_host[i]
+        caps[i] = {}
+        ds_map: Dict[str, Fraction] = {}
+        for v, tg in tgts[i].items():
+            cap_v = max(0, tg - (min_req if tg > 0 else 0))
+            caps[i][v] = cap_v
+            if v == u_i:
+                continue
+            prop_v = Fraction(D_i[i] * tg, S_i)
+            if cap_v >= 2 * M_deg and prop_v >= M_deg:
+                ds_map[v] = min(prop_v, Fraction(cap_v - M_deg))
+            else:
+                ds_map[v] = Fraction(0)
+        ds_u = Fraction(D_i[i]) - sum(ds_map.values(), Fraction(0))
+        prop_u = Fraction(D_i[i] * tgts[i][u_i], S_i)
+        rem_val = ds_u - prop_u
+        assert rem_val == sum((Fraction(D_i[i] * tgts[i][v], S_i) - ds_map[v] for v in tgts[i] if v != u_i), Fraction(0))
+        assert Fraction(0) <= rem_val <= Fraction(rem_bound) <= Fraction(9 * (t_val ** 4))
+        assert Fraction(0) < ds_u <= Fraction(D_i[i])
+        assert Fraction(caps[i][u_i]) - ds_u >= Fraction(M_deg)
+        ds_map[u_i] = ds_u
+        d_star[i] = ds_map
+        rem_d[i] = rem_val
+        rates[i] = {v: val / D_i[i] for v, val in ds_map.items()}
+        assert sum(rates[i].values()) == Fraction(1)
+
+    hub_owners: Dict[str, List[int]] = {}
+    for i in act_trees:
+        for v in tgts[i]:
+            hub_owners.setdefault(v, []).append(i)
+    for v, owners in hub_owners.items():
+        csum = sum((rates[i].get(v, Fraction(0)) for i in owners), Fraction(0))
+        if len(owners) >= 2:
+            assert csum < Fraction(1), f"Shared hub {v} col_sum={csum} >= 1!"
+        else:
+            assert csum <= Fraction(1)
+
+    K = len(act_trees) * (t_val + 1)
+    assert K * dmax <= M_deg
+    hub_list = sorted((i, v) for i in act_trees for v, val in d_star[i].items() if val > 0)
+    hub_idx = {p: idx for idx, p in enumerate(hub_list)}
+
+    lcm_DS = 1
+    lcm_S = 1
+    for i in act_trees:
+        lcm_DS = math.lcm(lcm_DS, D_i[i], S_tot[i])
+        lcm_S = math.lcm(lcm_S, S_tot[i])
+    hadamard_sq = (2 * max(1, len(act_trees)) * dmax * dmax) ** max(1, K)
+    cramer_mid_sq = hadamard_sq * lcm_DS * lcm_DS
+    cramer_fin_sq = hadamard_sq * lcm_S * lcm_S
+
+    decomp_cache: Dict[Tuple[int, ...], List[Tuple[Tuple[str, ...], Fraction]]] = {}
+    final_bins: Dict[int, Dict[str, int]] = {i: {v: 0 for v in tgts[i]} for i in all_trees}
+    frac_steps: Dict[int, Tuple[Tuple[int, ...], Dict[int, int], List[Tuple[Tuple[str, ...], Fraction]]]] = {}
+    next_sid = 0
+    max_denom_bits = 0
+
+    def _add_and_pivot(act: Tuple[int, ...], dmap: Dict[int, int], dist: List[Tuple[Tuple[str, ...], Fraction]]) -> None:
+        nonlocal next_sid
+        if len(dist) == 1:
+            mk = dist[0][0]
+            assert len(set(mk)) == len(act)
+            for ri, i in enumerate(act):
+                assert d_star[i][mk[ri]] > 0
+                final_bins[i][mk[ri]] += dmap[i]
+            return
+        sid_new = next_sid
+        next_sid += 1
+        frac_steps[sid_new] = (act, dmap, list(dist))
+        while frac_steps:
+            col_meta = [(sid, j) for sid, (_, _, sd) in frac_steps.items() for j in range(1, len(sd))]
+            n_cols = len(col_meta)
+            mat = [[0] * n_cols for _ in range(len(hub_list))]
+            for col_i, (sid, j) in enumerate(col_meta):
+                s_act, s_dmap, s_dist = frac_steps[sid]
+                m0 = s_dist[0][0]
+                mj = s_dist[j][0]
+                for ri, i in enumerate(s_act):
+                    if mj[ri] != m0[ri]:
+                        dv = s_dmap[i]
+                        mat[hub_idx[(i, mj[ri])]][col_i] += dv
+                        mat[hub_idx[(i, m0[ri])]][col_i] -= dv
+            af = _find_int_kernel_vec_m(mat, n_cols)
+            if af is None:
+                break
+            alpha_full = {sid: [0] * len(sd) for sid, (_, _, sd) in frac_steps.items()}
+            for col_i, (sid, j) in enumerate(col_meta):
+                av = af[col_i]
+                alpha_full[sid][j] = av
+                alpha_full[sid][0] -= av
+            theta: Optional[Fraction] = None
+            for sid, (_, _, s_dist) in frac_steps.items():
+                al = alpha_full[sid]
+                for j, (_, lam) in enumerate(s_dist):
+                    if al[j] < 0:
+                        cand = lam / (-al[j])
+                        if theta is None or cand < theta:
+                            theta = cand
+            assert theta is not None and theta > 0
+            to_del: List[int] = []
+            for sid in list(frac_steps.keys()):
+                s_act, s_dmap, s_dist = frac_steps[sid]
+                al = alpha_full[sid]
+                new_dist = [(mk, lam + theta * al[j]) for j, (mk, lam) in enumerate(s_dist) if lam + theta * al[j] > 0]
+                assert all(lam + theta * al[j] >= 0 for j, (_, lam) in enumerate(s_dist))
+                assert new_dist and sum(nl for _, nl in new_dist) == Fraction(1)
+                if len(new_dist) == 1:
+                    to_del.append(sid)
+                    mk_fin = new_dist[0][0]
+                    assert len(set(mk_fin)) == len(s_act)
+                    for ri, i in enumerate(s_act):
+                        assert d_star[i][mk_fin[ri]] > 0
+                        final_bins[i][mk_fin[ri]] += s_dmap[i]
+                else:
+                    frac_steps[sid] = (s_act, s_dmap, new_dist)
+            for sid in to_del:
+                del frac_steps[sid]
+        assert len(frac_steps) <= sum(len(sd) - 1 for _, _, sd in frac_steps.values()) <= K
+
+    for act, dmap_in, mult in steps:
+        dmap = dict(dmap_in)
+        if act not in decomp_cache:
+            decomp_cache[act] = _birkhoff_caratheodory_m(act, rates, t_val + 1)
+        decomp = decomp_cache[act]
+        if mult == 1:
+            _add_and_pivot(act, dmap, decomp)
+        else:
+            q_sum = 0
+            rem_pairs: List[Tuple[Tuple[str, ...], Fraction]] = []
+            for mk, lam in decomp:
+                ml = mult * lam
+                q = ml.numerator // ml.denominator
+                fp = ml - q
+                if q > 0:
+                    assert len(set(mk)) == len(act)
+                    for ri, i in enumerate(act):
+                        assert d_star[i][mk[ri]] > 0
+                        final_bins[i][mk[ri]] += q * dmap[i]
+                    q_sum += q
+                if fp > 0:
+                    rem_pairs.append((mk, fp))
+            T_rem = mult - q_sum
+            assert 0 <= T_rem < len(decomp)
+            if T_rem > 0:
+                rem_dist = [(mk, fp / T_rem) for mk, fp in rem_pairs]
+                for _ in range(T_rem):
+                    _add_and_pivot(act, dmap, rem_dist)
+        for _, _, s_dist in frac_steps.values():
+            for _, lam in s_dist:
+                assert lam.denominator * lam.denominator <= cramer_mid_sq
+                if lam.denominator.bit_length() > max_denom_bits:
+                    max_denom_bits = lam.denominator.bit_length()
+
+    for _, _, s_dist in frac_steps.values():
+        for _, lam in s_dist:
+            assert lam.denominator * lam.denominator <= cramer_fin_sq
+    for i in act_trees:
+        for v in tgts[i]:
+            ftot = Fraction(final_bins[i][v])
+            for s_act, s_dmap, s_dist in frac_steps.values():
+                if i in s_act:
+                    ri = s_act.index(i)
+                    for mk, lam in s_dist:
+                        if mk[ri] == v:
+                            ftot += s_dmap[i] * lam
+            assert ftot == d_star[i][v]
+
+    for s_act, s_dmap, s_dist in frac_steps.values():
+        mk_pick = max(s_dist, key=lambda pair: pair[1])[0]
+        assert len(set(mk_pick)) == len(s_act)
+        for ri, i in enumerate(s_act):
+            assert d_star[i][mk_pick[ri]] > 0
+            final_bins[i][mk_pick[ri]] += s_dmap[i]
+
+    max_rem_ratio = Fraction(0)
+    max_dev_ratio = Fraction(0)
+    for i in act_trees:
+        assert sum(final_bins[i].values()) == D_i[i]
+        max_rem_ratio = max(max_rem_ratio, rem_d[i] / (t_val ** 4))
+        for v, tg in tgts[i].items():
+            bval = final_bins[i][v]
+            assert 0 <= bval <= caps[i][v]
+            if d_star[i][v] == 0 or tg == 0:
+                assert bval == 0
+            assert abs(Fraction(bval) - d_star[i][v]) <= Fraction(K * dmax) <= Fraction(M_deg)
+            red = tg - bval
+            prop_red = Fraction((k_prime[i] - (t_val + 1)) * tg, S_tot[i])
+            dev = abs(Fraction(red) - prop_red)
+            assert dev <= rem_d[i] + Fraction(M_deg) <= Fraction(dev_bound) <= Fraction(13 * (t_val ** 4))
+            max_dev_ratio = max(max_dev_ratio, dev / (t_val ** 4))
+    return {
+        "max_rem_ratio": max_rem_ratio,
+        "max_dev_ratio": max_dev_ratio,
+        "max_denom_bits": max_denom_bits,
+        "total_steps": total_steps,
+    }
+
+
+def verify_lemma10_joint_block_rounding(seed: int) -> Dict[str, Any]:
+    """
+    Verify Lemma 10(2) Streaming Caratheodory-Birkhoff Joint Block Rounding across ALL general-t
+    Master Theorem engines (Lifted Cyclic K_4, Orient2, Orient1 t=4..6, Lifted s<=3) + EPAD 100k->(300k,3M)!
+    """
+    # Algebraic bound verification for ALL t = 4..100
+    for tv in range(4, 101):
+        dm = 2 * tv - 1
+        md = (2 * tv - 2) * (tv + 1) * dm
+        assert md <= 4 * (tv ** 3)
+        rb = tv * (2 * md + 10 * tv)
+        assert rb <= 9 * (tv ** 4)
+        assert rb + md <= 13 * (tv ** 4)
+
+    rng = random.Random(seed)
+    worst_rem_ratio = Fraction(0)
+    worst_dev_ratio = Fraction(0)
+    max_bits = 0
+    runs = 0
+    epad_steps = 0
+
+    def _rec(res: Dict[str, Any]) -> None:
+        nonlocal worst_rem_ratio, worst_dev_ratio, max_bits, runs
+        worst_rem_ratio = max(worst_rem_ratio, res["max_rem_ratio"])
+        worst_dev_ratio = max(worst_dev_ratio, res["max_dev_ratio"])
+        max_bits = max(max_bits, res["max_denom_bits"])
+        runs += 1
+
+    def _gen_steps(pool: List[int], dmax: int, mode: str, L_steps: int) -> List[Tuple[Tuple[int, ...], Dict[int, int], int]]:
+        steps: List[Tuple[Tuple[int, ...], Dict[int, int], int]] = []
+        jump = max(1, len(pool) // 4)
+        starts = list(range(0, len(pool), jump))
+        per_p = max(4, L_steps // len(starts))
+        for st_idx in starts:
+            act = tuple(pool[st_idx:])
+            for _ in range(per_p):
+                if mode == "monotone":
+                    vs = sorted(rng.randint(1, dmax) for _ in act)
+                    dmap = {i: vs[j] for j, i in enumerate(act)}
+                else:
+                    dmap = {i: rng.randint(1, dmax) for i in act}
+                steps.append((act, dmap, 1))
+        return steps
+
+    # 1. Lemma 8 (Lifted Cyclic K_4: t=4, r=4, active trees 1..3, private u_i (p4>=eta_4), shared A_0..A_3)
+    for idx in range(6):
+        t_v, r_v = 4, 4
+        all_t = [1, 2, 3]
+        pool = [2, 3] if idx == 0 else list(all_t)
+        steps = _gen_steps(pool, 2 * t_v - 1, "monotone" if idx % 2 == 0 else "arbitrary", 45)
+        D_m = {i: sum(dm[i] * m for act, dm, m in steps if i in act) for i in all_t}
+        k_pr = {i: 120000 for i in all_t}
+        tgts = {}
+        for i in all_t:
+            S_i = k_pr[i] - 5 + D_m[i]
+            vq = 0 if idx % 2 == 0 else (S_i * 8) // 100
+            p1, p2, p3 = (S_i * 23) // 100, (S_i * 23) // 100, (S_i * 22) // 100
+            p4 = S_i - vq - p1 - p2 - p3
+            tgts[i] = {
+                f"A_{i % 4}": vq,
+                f"A_{(i + 1) % 4}": p1,
+                f"A_{(i + 2) % 4}": p2,
+                f"A_{(i + 3) % 4}": p3,
+                f"u_{i}": p4,
+            }
+        _rec(_scb_round_master(t_v, all_t, tgts, {i: f"u_{i}" for i in all_t}, k_pr, steps))
+
+    # 2. Lemma 7(2) (Orient2: t=4, r=7, active trees 1..6, private u_i (q>=eta_4), 4 shared A-hubs)
+    for idx in range(4):
+        t_v, r_v = 4, 7
+        all_t = list(range(1, r_v))
+        pool = all_t[1:] if idx == 0 else list(all_t)
+        steps = _gen_steps(pool, 2 * t_v - 1, "monotone" if idx % 2 == 0 else "arbitrary", 32)
+        D_m = {i: sum(dm[i] * m for act, dm, m in steps if i in act) for i in all_t}
+        k_pr = {i: 160000 for i in all_t}
+        tgts = {}
+        for i in all_t:
+            S_i = k_pr[i] - 5 + D_m[i]
+            p_sh = [(S_i * 18) // 100] * 4
+            pq = S_i - sum(p_sh)
+            tgts[i] = {f"A_{(i + d) % 7}": p_sh[d] for d in range(4)}
+            tgts[i][f"u_{i}"] = pq
+        _rec(_scb_round_master(t_v, all_t, tgts, {i: f"u_{i}" for i in all_t}, k_pr, steps))
+
+    # 3. Lemma 7(1) (Orient1: t=4 r=7, t=5 r=9, t=6 r=9 collar-lift & t=6 r=11 full block; private u_i, zero q + tiny collar!)
+    for t_v, s_v, r_v, n_runs, L_st in [(4, 4, 7, 4, 32), (5, 5, 9, 3, 24), (6, 5, 9, 2, 20), (6, 6, 11, 1, 16)]:
+        all_t = list(range(1, r_v))
+        M_deg = (2 * t_v - 2) * (t_v + 1) * (2 * t_v - 1)
+        for idx in range(n_runs):
+            pool = all_t[1:] if idx == 0 else list(all_t)
+            steps = _gen_steps(pool, 2 * t_v - 1, "monotone" if idx % 2 == 0 else "arbitrary", L_st)
+            D_m = {i: sum(dm[i] * m for act, dm, m in steps if i in act) for i in all_t}
+            k_pr = {i: 400 * M_deg for i in all_t}
+            tgts = {}
+            for i in all_t:
+                S_i = k_pr[i] - (t_v + 1) + D_m[i]
+                # s - 1 shared A-hubs, private u_i (p_s >= eta_s), q = 0 zero-leaf hub, plus (t - s) tiny private hubs!
+                per_sh = (S_i * 70) // (100 * (s_v - 1))
+                t_map: Dict[str, int] = {f"A_{(i + d) % r_v}": per_sh for d in range(s_v - 1)}
+                t_map[f"q_{i}"] = 0
+                tiny_sum = 0
+                for ti in range(t_v - s_v):
+                    tv_tiny = 10 * t_v + 2 * M_deg - 1 if (ti == 0 and idx == 0) else 5
+                    t_map[f"tiny_{i}_{ti}"] = tv_tiny
+                    tiny_sum += tv_tiny
+                t_map[f"u_{i}"] = S_i - (s_v - 1) * per_sh - tiny_sum
+                tgts[i] = t_map
+            _rec(_scb_round_master(t_v, all_t, tgts, {i: f"u_{i}" for i in all_t}, k_pr, steps))
+
+    # 4. Lemma 9 (lifted s<=3: t=5, r=5 K5-Univ lifted with 2 tiny private branches)
+    for idx in range(4):
+        t_v = 5
+        all_t = [1, 2, 3, 4]
+        steps = _gen_steps(all_t, 2 * t_v - 1, "monotone" if idx % 2 == 0 else "arbitrary", 36)
+        D_m = {i: sum(dm[i] * m for act, dm, m in steps if i in act) for i in all_t}
+        k_pr = {i: 200000 for i in all_t}
+        tgts = {}
+        for i in all_t:
+            S_i = k_pr[i] - 6 + D_m[i]
+            a0, a1, a2 = (S_i * 25) // 100, (S_i * 25) // 100, (S_i * 25) // 100
+            t4_v, t5_v = 12, 0
+            tgts[i] = {
+                f"A_{i % 5}": a0,
+                f"A_{(i + 1) % 5}": a1,
+                f"A_{(i + 2) % 5}": a2,
+                f"u_{i}": S_i - a0 - a1 - a2 - t4_v - t5_v,
+                f"tiny_{i}_4": t4_v,
+                f"tiny_{i}_5": t5_v,
+            }
+        _rec(_scb_round_master(t_v, all_t, tgts, {i: f"u_{i}" for i in all_t}, k_pr, steps))
+
+    # 5. Cramer Denominator Flatness across L = 30, 60, 120 raw uncompressed steps (t=4, r=4)
+    for L_flat in (30, 60, 120):
+        all_t = [1, 2, 3]
+        steps = _gen_steps(all_t, 7, "arbitrary", L_flat)
+        D_m = {i: sum(dm[i] * m for act, dm, m in steps if i in act) for i in all_t}
+        k_pr = {i: 120000 for i in all_t}
+        tgts = {}
+        for i in all_t:
+            S_i = k_pr[i] - 5 + D_m[i]
+            p_sh = (S_i * 22) // 100
+            tgts[i] = {f"A_{(i + d) % 4}": p_sh for d in range(4)}
+            tgts[i][f"u_{i}"] = S_i - 4 * p_sh
+        _rec(_scb_round_master(4, all_t, tgts, {i: f"u_{i}" for i in all_t}, k_pr, steps))
+
+    # 6. EPAD EXACT Counterexample: k'_i = 100,000 -> (300,000, 3,000,000) at t=4 (Lifted Cyclic K_4,
+    #    ALL 49 varying (d1, d2) in {1..7}^2!) AND t=5 (Orient1 3-tree 100k -> (300k, 1.2M, 3M), d in {1..9}!)
+    # 6a. t=4 (r=4, 2 active trees 100k -> (300k, 3M), ALL 49 varying (d1, d2) in {1..7}^2)
+    steps_e4: List[Tuple[Tuple[int, ...], Dict[int, int], int]] = []
+    d1, d2 = 0, 0
+    for idx_p, (a, b) in enumerate([(x, y) for x in range(1, 8) for y in range(1, 8)]):
+        if idx_p < 48:
+            steps_e4.append(((1, 2), {1: a, 2: b}, 1020))
+            d1 += a * 1020
+            d2 += b * 1020
+    while d1 < 200000:
+        a = min(200000 - d1, rng.randint(1, 7))
+        b = rng.randint(1, 7)
+        steps_e4.append(((1, 2), {1: a, 2: b}, 1))
+        d1 += a
+        d2 += b
+    rem2 = 2900000 - d2
+    for b in (1, 2, 3, 4, 5, 6):
+        mc = rem2 // 30
+        steps_e4.append(((2,), {2: b}, mc))
+        d2 += b * mc
+    q7, r7 = divmod(2900000 - d2, 7)
+    if q7 > 0:
+        steps_e4.append(((2,), {2: 7}, q7))
+    if r7 > 0:
+        steps_e4.append(((2,), {2: r7}, 1))
+    tgts_e4 = {}
+    for i, ord_i in ((1, 300000), (2, 3000000)):
+        S_i = ord_i - 5
+        p_sh = (S_i * 20) // 100
+        tgts_e4[i] = {f"A_{(i + d) % 4}": p_sh for d in range(4)}
+        tgts_e4[i][f"u_{i}"] = S_i - 4 * p_sh
+    res_e4 = _scb_round_master(4, [1, 2], tgts_e4, {1: "u_1", 2: "u_2"}, {1: 100000, 2: 100000}, steps_e4)
+    epad_steps += res_e4["total_steps"]
+    _rec(res_e4)
+
+    # 6b. t=5 (Orient1, 3 active trees 100k -> (300k, 1.2M, 3M), varying d in {1..9}, q=0 zero-leaf hub!)
+    steps_e5: List[Tuple[Tuple[int, ...], Dict[int, int], int]] = []
+    acc5 = {1: 0, 2: 0, 3: 0}
+    tgt5 = {1: 200000, 2: 1100000, 3: 2900000}
+    for vec in [(1, 3, 9), (2, 7, 5), (4, 9, 2), (6, 2, 8), (8, 5, 3), (9, 1, 6)]:
+        steps_e5.append(((1, 2, 3), {1: vec[0], 2: vec[1], 3: vec[2]}, 6600))
+        for j in range(3):
+            acc5[j + 1] += vec[j] * 6600
+    while acc5[1] < tgt5[1]:
+        v1 = min(tgt5[1] - acc5[1], rng.randint(1, 9))
+        dm = {1: v1, 2: rng.randint(1, 9), 3: rng.randint(1, 9)}
+        steps_e5.append(((1, 2, 3), dm, 1))
+        for j in (1, 2, 3):
+            acc5[j] += dm[j]
+    for active_s, lead_i in (((2, 3), 2), ((3,), 3)):
+        rem_l = tgt5[lead_i] - acc5[lead_i]
+        if rem_l > 90:
+            q_b = (rem_l - 45) // 7
+            dm = {j: (7 if j == lead_i else 5) for j in active_s}
+            steps_e5.append((active_s, dm, q_b))
+            for j in active_s:
+                acc5[j] += dm[j] * q_b
+        while acc5[lead_i] < tgt5[lead_i]:
+            vl = min(tgt5[lead_i] - acc5[lead_i], rng.randint(1, 9))
+            dm = {j: (vl if j == lead_i else rng.randint(1, 9)) for j in active_s}
+            steps_e5.append((active_s, dm, 1))
+            for j in active_s:
+                acc5[j] += dm[j]
+    tgts_e5 = {}
+    for i, ord_i in ((1, 300000), (2, 1200000), (3, 3000000)):
+        S_i = ord_i - 6
+        p_sh = (S_i * 18) // 100
+        tgts_e5[i] = {f"A_{(i + d) % 9}": p_sh for d in range(4)}
+        tgts_e5[i][f"q_{i}"] = 0
+        tgts_e5[i][f"u_{i}"] = S_i - 4 * p_sh
+    res_e5 = _scb_round_master(5, [1, 2, 3], tgts_e5, {1: "u_1", 2: "u_2", 3: "u_3"}, {1: 100000, 2: 100000, 3: 100000}, steps_e5)
+    epad_steps += res_e5["total_steps"]
+    _rec(res_e5)
+
+    return {
+        "runs": runs,
+        "worst_rem_ratio": worst_rem_ratio,
+        "worst_dev_ratio": worst_dev_ratio,
+        "max_bits": max_bits,
+        "epad_steps": epad_steps,
+    }
+
+
 def run_suite_1_negative_controls() -> None:
     """Suite 1: 6/6 defective packings MUST be rejected with tight distinct error reasons."""
     t0 = time.perf_counter()
@@ -1825,77 +2463,18 @@ def run_suite_2_exact_algebra(seed: int) -> None:
     h_triple_coeff = h_prime_coeff - Fraction(1, 500)
     assert h_triple_coeff == Fraction(151, 30750) > Fraction(1, 210)
 
-    # Lemma 10(2) Offline Deficit Partition stress test: 100 runs per t in {4, 5, 6, 7} (400 runs total:
-    # 1 worst-case adversarial + 99 random per t, exact Fraction tracking!)
-    rng = random.Random(seed)
-    worst_rem_ratio = Fraction(0)
-    worst_dev_ratio = Fraction(0)
-    total_deficit_runs = 0
-    for t in (4, 5, 6, 7):
-        dmax = 2 * t - 1
-        min_req_val = 10 * t
-        for run_idx in range(100):
-            if run_idx == 0:
-                # Adversarial worst-case: all t non-b_max bins sit right at cap_b = 2*dmax - 1!
-                k_prime = 32 * (t ** 3)
-                non_max_tgt = 2 * dmax - 1 + min_req_val
-                D = 500 * (t ** 2)
-                S_tgt = k_prime - t - 1 + D
-                tgts = [S_tgt - t * non_max_tgt] + [non_max_tgt] * t
-                incs = [dmax] * (D // dmax) + ([D % dmax] if D % dmax else [])
-            else:
-                k_prime = rng.randint(32 * (t ** 3), 120 * (t ** 3))
-                D = rng.randint(1, 80 * (t ** 2))
-                S_tgt = k_prime - t - 1 + D
-                # Random increments in {1..dmax} summing to D
-                incs = []
-                rem_D = D
-                while rem_D > 0:
-                    step = rng.randint(1, min(dmax, rem_D))
-                    incs.append(step)
-                    rem_D -= step
-                # Random targets across t + 1 bins summing to S_tgt (including 0-bins and boundary bins)
-                cuts = sorted(rng.randint(0, S_tgt) for _ in range(t))
-                raw = [cuts[0]] + [cuts[i] - cuts[i - 1] for i in range(1, t)] + [S_tgt - cuts[-1]]
-                tgts = raw
-
-            caps = [max(0, tg - (min_req_val if tg > 0 else 0)) for tg in tgts]
-            b_max = max(range(t + 1), key=lambda b: tgts[b])
-            d_star: List[Fraction] = []
-            for b in range(t + 1):
-                prop = Fraction(D * tgts[b], S_tgt)
-                if caps[b] >= 2 * dmax and prop >= dmax:
-                    d_star.append(min(prop, Fraction(caps[b] - dmax)))
-                else:
-                    d_star.append(Fraction(0))
-            rem_d = Fraction(D) - sum(d_star)
-            assert Fraction(0) <= rem_d <= Fraction(14 * t * t), f"t={t} rem_d={rem_d} > {14*t*t}"
-            d_star[b_max] += rem_d
-            assert Fraction(caps[b_max]) - d_star[b_max] > dmax
-
-            bins = [0] * (t + 1)
-            for inc in incs:
-                cands = [b for b in range(t + 1) if bins[b] + inc <= caps[b]]
-                assert cands, f"Deficit greedy stuck at t={t}"
-                best_b = max(cands, key=lambda b: (d_star[b] - bins[b], b))
-                bins[best_b] += inc
-            assert sum(bins) == D
-            for b in range(t + 1):
-                red_b = tgts[b] - bins[b]
-                prop_red = Fraction((k_prime - t - 1) * tgts[b], S_tgt)
-                dev = abs(Fraction(red_b) - prop_red)
-                assert dev <= Fraction(16 * t * t), f"t={t} dev={dev} > {16*t*t}"
-                worst_dev_ratio = max(worst_dev_ratio, dev / (t * t))
-            worst_rem_ratio = max(worst_rem_ratio, rem_d / (t * t))
-            total_deficit_runs += 1
+    # Lemma 10(2) Streaming Caratheodory-Birkhoff Joint Block Rounding across ALL general-t engines
+    # (Lifted Cyclic K_4, Orient2, Orient1 t=4..6, Lifted s<=3, plus EPAD 100k->(300k,3M) shared-A stress tests!)
+    scb_m = verify_lemma10_joint_block_rounding(seed)
 
     dt = time.perf_counter() - t0
     print(
         f"[PASS] Suite 2 (Exact Fraction Algebra, Blueprints & Mode Rules): "
         f"L5(s=3..20), L7(O1 s=4..50 + O2), L6A({'; '.join(s6a_parts)}; s=5..1000; comp_r={comp_periodic_checked}), "
         f"L6B({_fmt_frac(lp4,4)},{max_r4}), L8({_fmt_frac(lp_k4,4)}), Sec6(17/5000,151/30750), "
-        f"L10(2)({total_deficit_runs}/{total_deficit_runs}: max_rem={_fmt_frac(worst_rem_ratio,2)}t^2<=14t^2, "
-        f"max_dev={_fmt_frac(worst_dev_ratio,2)}t^2<=16t^2) ({dt:.2f}s)",
+        f"L10(2)-SCB({scb_m['runs']}/{scb_m['runs']} 0col max_rem={_fmt_frac(scb_m['worst_rem_ratio'],2)}t^4<=9t^4, "
+        f"max_dev={_fmt_frac(scb_m['worst_dev_ratio'],2)}t^4<=13t^4, max_bits={scb_m['max_bits']}, "
+        f"EPAD_100k_3M={scb_m['epad_steps']}st) ({dt:.2f}s)",
         flush=True,
     )
 

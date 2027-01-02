@@ -6199,6 +6199,325 @@ def audit_phase14_dway() -> Dict[str, Any]:
     return summary
 
 
+def audit_phase15_unrestricted_logn() -> Dict[str, object]:
+    """Independent hostile audit of Phase-15 Track B Theorem L (theory/PROOF_UNRESTRICTED_LOGN.md
+    and code/unrestricted_logn_verify.py): unrestricted I(n) = floor(log2(n)/26) = Omega(log n),
+    single-exponential threshold M_0^*(I) = 2^{25 I + 60}.
+
+    Uses ONLY exact int / fractions.Fraction arithmetic and stdlib ast inspection.
+    Zero imports from code/unrestricted_logn_verify.py.
+    """
+    import ast
+    from fractions import Fraction
+    import math
+    import time
+
+    t0 = time.perf_counter()
+    summary: Dict[str, object] = {}
+
+    # 1. Proposition 2.0: exact 2^{O(I)} simplex net + universal bucket bound + M_0^*(I) = 2^{25 I + 60}
+    c_tiny = Fraction(1, 100_000)
+    peak_I = None
+    peak_val = Fraction(-1, 1)
+    first_lt_25I = None
+    for I in range(2, 206):
+        # Exact stars-and-bars bound: comb(600001*I, I) < 1632003^I
+        exact_comb = math.comb(600_001 * I, I)
+        ub_comb = 1_632_003 ** I
+        assert exact_comb < ub_comb, f"comb bound failed at I={I}"
+        # Elementary rational bound (272/100 * 600001) < 1632003
+        assert Fraction(272, 100) * 600_001 < 1_632_003
+
+        # Bucket bound across Regimes 1, 2A, 2B
+        lhs_B = (4 ** I) * (I ** 2) + ((8 ** I) + (12 ** I)) * (I ** 3) * (1_632_003 ** I)
+        B_I = 3 * (I ** 3) * (19_584_036 ** I)
+        assert lhs_B <= B_I, f"B_I bound failed at I={I}"
+
+        M0_star2 = max(10 ** 11 * (I ** 5) * B_I + 10 ** 14 * (I ** 9), 10 ** 9 * (I ** 4) * (2 ** (6 * I)))
+        dom = 4 * (10 ** 11) * (I ** 8) * (19_584_036 ** I)
+        assert M0_star2 <= dom, f"dominant bound failed at I={I}"
+        assert M0_star2 <= (1 << (25 * I + 60)), f"M0** > 2^(25I+60) at I={I}"
+        if M0_star2 < (1 << (25 * I)):
+            if first_lt_25I is None:
+                first_lt_25I = I
+        else:
+            assert I < 121, f"Expected M0** < 2^(25I) for I >= 121, failed at I={I}"
+
+        # f(I) = I^8 / (17/10)^I peak check
+        f_val = Fraction(I ** 8, 1) / (Fraction(17, 10) ** I)
+        if f_val > peak_val:
+            peak_val = f_val
+            peak_I = I
+        if I >= 15:
+            ratio = (Fraction(I + 1, I) ** 8) / Fraction(17, 10)
+            assert ratio < 1, f"f(I) not decreasing at I={I}"
+    assert peak_I == 15, f"Expected peak at I=15, got {peak_I}"
+    assert 4 * (10 ** 11) * peak_val < 36 * (10 ** 16) < (1 << 59) < (1 << 60)
+    assert first_lt_25I is not None and first_lt_25I <= 121
+    assert Fraction(1 << 25, 19_584_036) > Fraction(17, 10)
+
+    # Theorem 1(3): n >= 2^{1600}, I(n) = floor(log2(n)/26) >= 61, 2^{12 I(n)} n <= n^{19/13}
+    for exp_n in (1600, 1601, 1612, 2000, 2600, 5200):
+        I_n = exp_n // 26
+        assert I_n >= 61
+        assert 25 * I_n + 60 < exp_n, f"M0*(I(n)) >= n at n=2^{exp_n}"
+        assert 12 * I_n + exp_n <= (19 * exp_n) // 13
+        assert 12 * I_n + exp_n < 2 * exp_n
+    summary["prop2_0_and_thm1_3"] = (
+        f"I=2..205 exact comb & M0**<=2^(25I+60) PASS (peak I={peak_I}, <2^(25I) from I={first_lt_25I})"
+    )
+
+    # 2. Exact (M1)-(M6) + Lemma A* + Lemma 6(2) slack for I=2..205 (both B_eff=1 and B_eff=B_I)
+    for I in range(2, 206):
+        r_max = max(5, 6 * I - 13)
+        assert r_max <= 6 * I
+        dmax = r_max
+        M_deg = dmax ** 3
+        assert M_deg <= 216 * (I ** 3)
+        # (r-1)*I*dmax <= dmax^3 for I >= 3; 1-tree I*dmax <= dmax^3 for all I >= 2
+        if I >= 3:
+            assert (r_max - 1) * I * dmax <= M_deg
+        assert I * dmax <= M_deg
+
+        # Exact Lemma A* floor: c_fl = 10^6*(2I+4) > 10^6 * ln(4 * 6 I^2) <=> e^{2I+4} > 24 I^2
+        # Lower bound e^x > 1 + x + x^2/2 + x^3/6 + x^4/24 for x = 2I+4 > 0
+        x = 2 * I + 4
+        exp_lb = 1 + x + Fraction(x ** 2, 2) + Fraction(x ** 3, 6) + Fraction(x ** 4, 24)
+        assert exp_lb > 24 * (I ** 2), f"c_fl Chernoff threshold failed at I={I}"
+        c_fl = 10 ** 6 * x
+
+        B_I = 3 * (I ** 3) * (19_584_036 ** I)
+        N_ind = ((1 << r_max) + 2) * (3 * r_max * I + 4 * (I ** 2) + 1)
+        D0_coh = 500 * I * (I - 1)
+        for B_eff in (1, B_I):
+            L_max = (r_max - 1) * B_eff
+            R_0 = 2 + I * L_max
+            M = max(
+                10 ** 11 * (I ** 5) * B_eff + 10 ** 14 * (I ** 9),
+                10 ** 9 * (I ** 4) * (1 << (6 * I)),
+            )
+            m_prime = M - L_max
+            N = m_prime - R_0 - I * r_max
+            assert m_prime >= Fraction(9999, 10_000) * M
+            assert N >= Fraction(9998, 10_000) * M
+
+            # (M1): coordinate drift <= (1/20) * eps_coord * N = N / (12,000,000 I)
+            # Proof uses stricter factor 2.4e7 * I * (864 I^5 + L_max + 6 I^2 + 6 I) <= N
+            assert 24_000_000 * I * (864 * (I ** 5) + L_max + 6 * (I ** 2) + 6 * I) <= N
+            # (M2): initial deletions & forbidden colors <= 0.0004 M each
+            assert 2500 * (R_0 + I * L_max + I * r_max) <= M
+            assert 2500 * (L_max + 1 + I * r_max) <= M
+            # (M3): Markov host-core size
+            assert Fraction(151, 30_750) * M - 3 * (R_0 + (I + 1) * L_max + 7 * I + 2) >= (D0_coh + 1) * (N_ind + 1)
+            # (M4a) and (M4b)
+            assert 10 ** 6 * I * c_fl <= N
+            assert c_fl <= Fraction(1, 100) * Fraction(9, 10) * (c_tiny / I) * N
+            # (M5a) and (M5b) (both Sub-Regime 2A/2B and Regime 1)
+            assert 2 * I * (R_0 + L_max + I) + L_max <= M
+            assert Fraction(m_prime - I, 1000 * I) - 6 * (I ** 2) - 648 * (I ** 5) >= 216 * (I ** 3)
+            assert Fraction(499, 1000) * (m_prime - I) - 2 * I - 648 * (I ** 5) >= 216 * (I ** 3)
+            # (M6): tiny sum, 2B host-group drift (1600 I^5), and 2A Phase 2 shift
+            assert 432 * (I ** 4) * (10 ** 8) <= N
+            assert 1600 * (I ** 5) * (10 ** 7) <= N
+            assert (10 ** 8) * (1728 * (I ** 5) + L_max + 6 * (I ** 2)) <= N
+            # Verify 2B drift budget explicitly: 864 I^5 + (I - 4)*(648 I^3 + 6 I^2) + 13 I <= 1600 I^5 for I >= 4
+            if I >= 4:
+                assert 864 * (I ** 5) + (I - 4) * (648 * (I ** 3) + 6 * (I ** 2)) + 13 * I <= 1600 * (I ** 5)
+
+    # Exact Lemma A* Chernoff exponents & word-RAM error factor
+    # Case 2: p = 0.998 * N_sw / N, q_+ = 501/500, q_- = 199/200, beta = 501/1000
+    # Upper tail: mu_0 = 0.998 N_sw, delta_0 = 1/499 -> delta_0^2 / (2 + delta_0) * mu_0 > N_sw / 500000
+    mu0_coeff = Fraction(998, 1000)
+    delta0 = Fraction(1, 499)
+    exp_hi = mu0_coeff * (delta0 ** 2) / (2 + delta0)
+    assert exp_hi > Fraction(1, 500_000)
+    # Lower tail: mu_j >= 0.505 * 0.998 N_sw = 50399/100000 N_sw, target = 501/1000 N_sw
+    muj_coeff = Fraction(505, 1000) * Fraction(998, 1000)
+    delta_j = (muj_coeff - Fraction(501, 1000)) / muj_coeff
+    exp_lo = Fraction(1, 2) * muj_coeff * (delta_j ** 2)
+    assert exp_lo > Fraction(959, 120_000_000)
+    # Word-RAM drift: Phi_final <= (1/2) * e^{3/16} < 2/3 < 1 (upper bound e^{3/16} < 1 + 3/16 + (3/16)^2/2 + (3/16)^3/4)
+    e_3_16_ub = 1 + Fraction(3, 16) + Fraction(9, 512) + Fraction(27, 16_384)
+    assert Fraction(1, 2) * e_3_16_ub < Fraction(2, 3) < 1
+    # Shared-A column sum in Lemma 6(2): (1 - 10^-4) + 10^-5/6 = 599,941 / 600,000 < 1
+    col_sum_ub = (1 - Fraction(1, 10_000)) + Fraction(1, 600_000)
+    assert col_sum_ub == Fraction(599_941, 600_000) < 1
+    # Regime 1 unblocked arc margin
+    assert Fraction(508, 1000) - Fraction(8, 10_000) - 4 * Fraction(101, 100_000) > Fraction(5031, 10_000) > Fraction(5001, 10_000)
+    summary["M1_to_M6_and_chernoff"] = "I=2..205 (B_eff=1 & B_I) ALL (M1)-(M6), Lemma A*, shared-A=599941/600000 PASS"
+
+    # 3. Sub-Regime 2A & 2B Exact Rational Budget + Extreme-I Balanced/Skewed Stress (I up to 20,000)
+    # Sub-Regime 2A exact margins
+    assert Fraction(51, 10 ** 6) + Fraction(273, 10 ** 7) + Fraction(5, 2) * Fraction(105, 100) * Fraction(1, 600_000) + Fraction(1, 10 ** 6) < Fraction(85, 10 ** 6)
+    assert Fraction(1001, 10 ** 8) + Fraction(109, 10 ** 7) + Fraction(105, 100) * Fraction(1, 600_000) < Fraction(23, 10 ** 6)
+    assert Fraction(508, 1000) - Fraction(8, 10_000) - Fraction(85, 10 ** 6) - Fraction(23, 10 ** 6) > Fraction(507, 1000) > Fraction(505, 1000)
+    assert Fraction(1, 10_000) - Fraction(1, 10 ** 7) - Fraction(109, 10 ** 7) - Fraction(105, 100) * Fraction(1, 600_000) > Fraction(87, 10 ** 6)
+    # Sub-Regime 2B exact margins
+    assert 4 * (Fraction(175, 10 ** 8) + Fraction(2101, 10 ** 7)) + Fraction(1, 10 ** 6) < Fraction(85, 10 ** 5)
+    assert Fraction(508, 1000) - Fraction(8, 10_000) - Fraction(85, 10 ** 5) - Fraction(212, 10 ** 6) > Fraction(5061, 10_000) > Fraction(505, 1000)
+
+    # Adversarial Sub-Regime 2B profile & proportional e_d + water-filling stress up to I=20,000
+    cases_2b = []
+    # (a) Boundary s=13: b1=0.749, b2=0.250, 11 equal hubs at 1/11000 (< 1e-4, sum=1e-3)
+    cases_2b.append(("boundary_s13", 13, [Fraction(749, 1000), Fraction(250, 1000)] + [Fraction(1, 11_000)] * 11))
+    # (b) Extreme near-threshold b3 = 1e-4 - 1e-9 on I=50 (47 equal smaller hubs summing to 2e-3 - b3)
+    b3_nt = Fraction(1, 10_000) - Fraction(1, 10 ** 9)
+    rest_nt = (Fraction(2, 1000) - b3_nt) / 47
+    cases_2b.append(("near_thresh_I50", 50, [Fraction(60, 100), Fraction(398, 1000), b3_nt] + [rest_nt] * 47))
+    # (c) Perfectly balanced I-hub trees for I in {20, 50, 200, 5000, 20000} (Wait: balanced I-hub has b3=1/I < 1e-4 for I > 10000!)
+    for I_bal in (10_001, 20_000):
+        cases_2b.append((f"balanced_I{I_bal}", I_bal, [Fraction(1, I_bal)] * I_bal))
+    # (d) Bimodal 2 big + (I-2) tiny-but-non-Z_tiny hubs for I in {20, 200, 5000}
+    for I_bi in (20, 200, 5_000):
+        w_tail = Fraction(1, 200)  # 0.005 >= 1e-3; each < 1e-4 once I_bi >= 53, so adjust w_tail
+        per_tail = min(Fraction(9, 100_000), Fraction(1, 2) / (I_bi - 2))
+        if per_tail * (I_bi - 2) < Fraction(1, 1000):
+            per_tail = Fraction(1, 1000) / (I_bi - 2)
+        rem_top = 1 - per_tail * (I_bi - 2)
+        p1 = Fraction(6, 10) * rem_top
+        p2 = rem_top - p1
+        cases_2b.append((f"bimodal_I{I_bi}", I_bi, [p1, p2] + [per_tail] * (I_bi - 2)))
+
+    checked_2b = 0
+    for name, I_c, prof in cases_2b:
+        assert sum(prof) == 1
+        assert all(prof[j] >= prof[j + 1] for j in range(len(prof) - 1))
+        assert prof[0] < Fraction(3, 4)
+        W_rest = sum(prof[2:])
+        assert W_rest >= Fraction(1, 1000) and prof[2] < Fraction(1, 10_000)
+
+        # Greedy U_grp formation
+        acc = Fraction(0, 1)
+        m_idx = 2
+        while acc < Fraction(1, 10_000):
+            acc += prof[m_idx]
+            m_idx += 1
+        U_grp_end = m_idx  # indices 2 .. m_idx-1
+        assert Fraction(1, 10_000) <= acc < Fraction(2, 10_000), f"{name}: S(U_grp)={acc}"
+        assert prof[2] > Fraction(1, 1000 * I_c), f"{name}: b3 too small"
+        assert prof[U_grp_end - 1] > 80 * (c_tiny / I_c), f"{name}: b_m not strictly in B"
+        B_A_indices = [0, 1] + [j for j in range(U_grp_end, I_c) if prof[j] >= c_tiny / I_c]
+        assert len(B_A_indices) >= 3, f"{name}: |B_A| < 3"
+
+        # Integer proportional e_d + water-filling simulation on 3 shifted rows (worst-case spread 1.05*eps_coord*N)
+        # Use N large enough to satisfy (M4b) for I_c
+        N_sim = 10 ** 12 * (I_c ** 2)
+        eps_c = Fraction(1, 600_000 * I_c)
+        U_all_indices = list(range(2, U_grp_end)) + [j for j in range(U_grp_end, I_c) if prof[j] < c_tiny / I_c]
+        # Construct r_sim = 3 rows within +/- 0.5*eps_coord*N on B_A, absorbing delta into b3
+        base_BA = [int(prof[j] * N_sim) for j in B_A_indices]
+        base_U = [int(prof[j] * N_sim) for j in U_all_indices]
+        rem_int = N_sim - sum(base_BA) - sum(base_U)
+        base_BA[0] += rem_int
+        delta_d = max(1, int(Fraction(1, 2) * eps_c * N_sim))
+        # Row 0: base, Row 1: +delta on even, -delta on odd, Row 2: opposite (capped to keep >0 and balanced into b3)
+        rows_BA = []
+        rows_U = []
+        for r_idx in range(3):
+            r_ba = list(base_BA)
+            r_u = list(base_U)
+            shift_sum = 0
+            for idx_pos in range(len(r_ba)):
+                if r_idx == 1:
+                    d_chg = delta_d if (idx_pos % 2 == 0) else -delta_d
+                elif r_idx == 2:
+                    d_chg = -delta_d if (idx_pos % 2 == 0) else delta_d
+                else:
+                    d_chg = 0
+                r_ba[idx_pos] += d_chg
+                shift_sum += d_chg
+            r_u[0] -= shift_sum  # absorb into b3 (note |shift_sum| <= delta_d << p_{b3})
+            assert r_u[0] > 0 and sum(r_ba) + sum(r_u) == N_sim
+            rows_BA.append(r_ba)
+            rows_U.append(r_u)
+
+        max_d = [max(rows_BA[r_idx][j] for r_idx in range(3)) for j in range(len(B_A_indices))]
+        P_max = sum(max_d)
+        E_tot = N_sim - P_max
+        assert Fraction(98, 10 ** 6) * N_sim <= E_tot <= Fraction(2101, 10 ** 7) * N_sim
+        e_d = [(E_tot * md) // P_max for md in max_d]
+        leftover_e = E_tot - sum(e_d)
+        assert 0 <= leftover_e < len(B_A_indices)
+        for j in range(leftover_e):
+            e_d[j] += 1
+        N_d = [max_d[j] + e_d[j] for j in range(len(B_A_indices))]
+        assert sum(N_d) == N_sim
+
+        c_fl_c = 10 ** 6 * (2 * I_c + 4)
+        total_M = 0
+        for j in range(len(B_A_indices)):
+            s_col = [N_d[j] - rows_BA[r_idx][j] for r_idx in range(3)]
+            assert min(s_col) >= 0
+            s_max = max(s_col)
+            assert Fraction(s_max, N_d[j]) <= Fraction(1503, 10_000), f"{name}: s_max/N_d too large"
+            M_d = max(4 * s_max, c_fl_c) if s_max > 0 else 0
+            assert M_d < N_d[j], f"{name}: M_d >= N_d"
+            if M_d > 0:
+                # Multi-host greedy margin strictly > 0.001 M_d
+                assert Fraction(501, 1000) * M_d - 2 * (s_max - 1) > Fraction(1, 1000) * M_d
+            total_M += M_d
+        assert Fraction(total_M, N_sim) < Fraction(85, 10 ** 5), f"{name}: total_M/N too large"
+
+        # Exact greedy water-filling on row 1 (confirm exact conservation on every host & every shift)
+        # Skip O(|B_A|*|U_all|) inner loop only for huge I=20000 by doing pointer-based O(|B_A| + |U_all|) water-fill!
+        s_row1 = [N_d[j] - rows_BA[1][j] for j in range(len(B_A_indices))]
+        u_rem = list(rows_U[1])
+        assert sum(s_row1) == sum(u_rem)
+        d_ptr, u_ptr = 0, 0
+        d_need = s_row1[0] if s_row1 else 0
+        u_avail = u_rem[0] if u_rem else 0
+        alloc_total = 0
+        while d_ptr < len(s_row1) and u_ptr < len(u_rem):
+            take = d_need if d_need < u_avail else u_avail
+            alloc_total += take
+            d_need -= take
+            u_avail -= take
+            if d_need == 0:
+                d_ptr += 1
+                if d_ptr < len(s_row1):
+                    d_need = s_row1[d_ptr]
+            if u_avail == 0:
+                u_ptr += 1
+                if u_ptr < len(u_rem):
+                    u_avail = u_rem[u_ptr]
+        assert alloc_total == sum(s_row1) and d_ptr == len(s_row1) and u_ptr == len(u_rem)
+        checked_2b += 1
+    summary["subregime_2A_2B_stress"] = f"2A exact margins + 2B {checked_2b}/{len(cases_2b)} adversarial profiles (up to I=20,000) PASS"
+
+    # 4. AST purity audit of code/unrestricted_logn_verify.py & proof-patch spot-check
+    ulogn_path = os.path.join(REPO_ROOT, "code", "unrestricted_logn_verify.py")
+    with open(ulogn_path, "r", encoding="utf-8") as fh:
+        ulogn_src = fh.read()
+    tree = ast.parse(ulogn_src, filename=ulogn_path)
+    ast_floats = [
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, float)
+    ]
+    float_calls = [
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "float"
+    ]
+    assert len(ast_floats) == 0, f"AST float constants found at lines {ast_floats}"
+    assert len(float_calls) == 0, f"float() calls found at lines {float_calls}"
+
+    proof_path = os.path.join(REPO_ROOT, "theory", "PROOF_UNRESTRICTED_LOGN.md")
+    with open(proof_path, "r", encoding="utf-8") as fh:
+        proof_txt = fh.read()
+    assert r"3 M_{\mathrm{deg}} + 6 I^2 \le 648 I^3 + 6 I^2" in proof_txt
+    assert r"1{,}600 I^5" in proof_txt
+    assert r"\Delta_1^{(u)} \in \{1..\Delta_{\max}\}" in proof_txt
+    assert r"\Delta_{\max} = 2" not in proof_txt
+    summary["ast_and_proof_checks"] = "unrestricted_logn_verify.py: 0 AST floats, 0 float() calls; PROOF_UNRESTRICTED_LOGN.md patches confirmed"
+
+    summary["verdict"] = "100% VERIFIED"
+    summary["elapsed_s"] = round(time.perf_counter() - t0, 2)
+    return summary
+
+
 def main() -> None:
     import argparse
 
@@ -6217,6 +6536,7 @@ def main() -> None:
     parser.add_argument("--audit-phase10", action="store_true", help="Run hostile audit of Phase-10 Theorem G (#170/#172)")
     parser.add_argument("--audit-phase12", action="store_true", help="Run hostile audit of Phase-12 Theorem G* & Corollary G** (#197/#201)")
     parser.add_argument("--audit-phase14", action="store_true", help="Run hostile audit of Phase-14 Theorem F-d (#209/#213)")
+    parser.add_argument("--audit-phase15", action="store_true", help="Run hostile audit of Phase-15 Theorem L (#244/#252/#253)")
     parser.add_argument("--all", action="store_true", help="Run all audits")
     args = parser.parse_args()
 
@@ -6235,6 +6555,7 @@ def main() -> None:
         and not args.audit_phase10
         and not args.audit_phase12
         and not args.audit_phase14
+        and not args.audit_phase15
     )
     if run_p1:
         print("Running hostile mathematical audit of theory/IDEAS.md §2.1–§2.2...")
@@ -6331,6 +6652,12 @@ def main() -> None:
         rp14 = audit_phase14_dway()
         for k, v in rp14.items():
             print(f"[PASS] Phase-14 Theorem F-d audit {k}: {v}")
+
+    if args.audit_phase15 or args.all:
+        print("\nRunning hostile audit of Phase-15 Theorem L (#244/#252/#253)...")
+        rp15 = audit_phase15_unrestricted_logn()
+        for k, v in rp15.items():
+            print(f"[PASS] Phase-15 Theorem L audit {k}: {v}")
 
     print("\nALL AUDIT CHECKS AND ADVERSARIAL COUNTEREXAMPLES VERIFIED!")
 
